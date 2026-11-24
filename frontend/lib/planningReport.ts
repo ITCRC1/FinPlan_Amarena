@@ -6,6 +6,7 @@ import type { Cuadro, ColumnaCuadro, FilaCuadro, FormatoCol } from "@/lib/export
 import {
   componentesDelPL, OPERANDOS_DE_LA_CASCADA, resultadosDelPL, rotuloAmbito, suma,
 } from "@/lib/tresCortes";
+import { anioDeRotulo, invierte } from "@/lib/varianza";
 
 /**
  * El reporte de PLANNING: los doce meses de una versión y el año de todas.
@@ -95,9 +96,20 @@ export function nombradorDeVersiones(
  *  comparada; con una sola versión, ninguna. */
 export function parPorDefecto(
   cuantas: number, pedido?: [number, number],
+  /** Para orientar la resta por año. Sin esto, el par tal cual. */
+  versiones?: VersionPlanning[], escenarios?: Scenario[],
 ): [number, number] | undefined {
-  if (pedido) return pedido;
-  return cuantas > 1 ? [0, 1] : undefined;
+  const par = pedido ?? (cuantas > 1 ? [0, 1] as [number, number] : undefined);
+  if (!par || !versiones || !escenarios) return par;
+  // Año mayor − año menor cuando las dos versiones son de años distintos
+  // (regla del owner, 2026-11-24). Se voltea el PAR, no la cuenta: así la
+  // columna, su rótulo «X − Y» y la fórmula del Excel dicen lo mismo.
+  const anio = (vi: number) => {
+    const v = versiones[vi];
+    return escenarios.find(e => e.id === v?.scenario_id)?.year
+      ?? anioDeRotulo(v?.escenario);
+  };
+  return invierte(anio(par[0]), anio(par[1])) ? [par[1], par[0]] : par;
 }
 
 /**
@@ -342,7 +354,7 @@ export function cuadroPlanning(
         || OPERANDOS_DE_LA_CASCADA.has(f.rotulo)
         || (f.series ?? []).some(s => s && suma(s, DOCE) !== 0)));
 
-  const par = parPorDefecto(versiones.length, opciones.par);
+  const par = parPorDefecto(versiones.length, opciones.par, versiones, escenarios);
 
   const filas: FilaPlanning[] = emitidas.map(f => {
     // ⚠️ Los encabezados de sección van SIN números, no en cero: un cero ahí se
@@ -422,7 +434,7 @@ export function cuadroApertura(
 ): Cuadro {
   const { compacto = false } = opciones;
   const nombre = nombradorDeVersiones(gastos, escenarios);
-  const par = parPorDefecto(gastos.length, opciones.par);
+  const par = parPorDefecto(gastos.length, opciones.par, gastos, escenarios);
   const mv = Math.min(opciones.mesesDe ?? 0, Math.max(0, gastos.length - 1));
   const meta = APERTURAS.find(a => a.clase === clase)!;
 
@@ -494,7 +506,7 @@ export function cuadroCheckbook(
   const { compacto = false } = opciones;
   const versiones = det.versiones ?? [];
   const nombre = nombradorDeVersiones(versiones, escenarios);
-  const par = parPorDefecto(versiones.length, opciones.par);
+  const par = parPorDefecto(versiones.length, opciones.par, versiones, escenarios);
   const mv = Math.min(opciones.mesesDe ?? 0, Math.max(0, versiones.length - 1));
   const meta = APERTURAS.find(a => a.clase === det.clase);
 
@@ -652,7 +664,7 @@ export function cuadroEstadisticas(
 ): Cuadro {
   const { compacto = false } = opciones;
   const nombre = nombradorDeVersiones(datos.versiones, escenarios);
-  const par = parPorDefecto(datos.versiones.length, opciones.par);
+  const par = parPorDefecto(datos.versiones.length, opciones.par, datos.versiones, escenarios);
 
   const val = (e: EstadisticasCierre | null, campo: string): number | null => {
     const v = e ? (e as unknown as Record<string, number | null>)[campo] : null;
@@ -729,7 +741,7 @@ export function cuadroPosiciones(
 ): Cuadro {
   const { compacto = false, metrica = "fte" } = opciones;
   const nombre = nombradorDeVersiones(versiones, escenarios);
-  const par = parPorDefecto(versiones.length, opciones.par);
+  const par = parPorDefecto(versiones.length, opciones.par, versiones, escenarios);
   const mv = Math.min(opciones.mesesDe ?? 0, Math.max(0, versiones.length - 1));
   const meta = METRICAS_POSICION.find(m => m.id === metrica)!;
 
@@ -920,7 +932,7 @@ export function cuadroReparto(
 ): Cuadro {
   const { compacto = false } = opciones;
   const nombre = nombradorDeVersiones(datos.versiones, escenarios);
-  const par = parPorDefecto(datos.versiones.length, opciones.par);
+  const par = parPorDefecto(datos.versiones.length, opciones.par, datos.versiones, escenarios);
   const mv = Math.min(opciones.mesesDe ?? 0,
                       Math.max(0, datos.versiones.length - 1));
   const meta = REPARTOS.find(r => r.id === tipo);

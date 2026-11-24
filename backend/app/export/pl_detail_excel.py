@@ -35,6 +35,12 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from app.export.excel_base import C, align, fill, font, set_col_widths, workbook_to_bytes
+from app.varianza import anio_de_rotulo, invierte, rotulo_varianza, varianza
+
+
+def _anio_version(v: dict):
+    """El año de una versión: `year` si viene; si no, el del rótulo."""
+    return v.get("year") or anio_de_rotulo(v.get("escenario"))
 
 MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
          "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
@@ -119,6 +125,13 @@ def _hoja_cierre(wb: Workbook, d: dict, mes: int) -> None:
     vs = d["versiones"]
     n = len(vs)
     hay_var = n >= 2
+    # La variación es «año mayor − año menor» cuando las dos primeras versiones
+    # son de años distintos (ver `app/varianza.py`); mismo año: `a − b`.
+    anio_a = _anio_version(vs[0]) if hay_var else None
+    anio_b = _anio_version(vs[1]) if hay_var else None
+    rot_var = (rotulo_varianza(vs[0]["escenario"], anio_a,
+                               vs[1]["escenario"], anio_b)
+               if hay_var and invierte(anio_a, anio_b) else "")
 
     cortes = [
         (MESES[mes - 1], [mes - 1]),
@@ -153,7 +166,9 @@ def _hoja_cierre(wb: Workbook, d: dict, mes: int) -> None:
         x.alignment = align("center")
         for k in range(por_bloque):
             ws.cell(row=f, column=col + k).border = _borde(k == 0)
-        sub = [v["escenario"] for v in vs] + (["Var $", "Var %"] if hay_var else [])
+        sub = [v["escenario"] for v in vs] + (
+            ([f"Var $\n{rot_var}", f"Var %\n{rot_var}"] if rot_var
+             else ["Var $", "Var %"]) if hay_var else [])
         for k, s in enumerate(sub):
             y = ws.cell(row=f + 1, column=col + k, value=s)
             y.fill = fill(C["navy_mid"])
@@ -161,6 +176,9 @@ def _hoja_cierre(wb: Workbook, d: dict, mes: int) -> None:
             y.alignment = align("center", wrap=True)
             y.border = _borde(k == 0)
         col += por_bloque
+    if rot_var:
+        # El «cuál menos cuál» va en una segunda línea del encabezado.
+        ws.row_dimensions[f + 1].height = 48
 
     fila = f + 2
 
@@ -184,12 +202,14 @@ def _hoja_cierre(wb: Workbook, d: dict, mes: int) -> None:
                        izq_gruesa=(k == 0), relleno=relleno)
             if hay_var:
                 a, b = vals[0], vals[1]
-                dif = (a - b) if (a is not None and b is not None) else None
+                # Sobre base cero no hay porcentaje: un 0% o un ∞ serían una
+                # lectura inventada. Base = el año menor (o `b` si mismo año).
+                if a is not None and b is not None:
+                    dif, p = varianza(a, anio_a, b, anio_b, base_cero=0)
+                else:
+                    dif = p = None
                 _celda(ws, fila, c + n, dif, formato, negrita=negrita,
                        relleno=relleno)
-                # Sobre base cero no hay porcentaje: un 0% o un ∞ serían una
-                # lectura inventada.
-                p = (dif / abs(b)) if (dif is not None and b) else None
                 _celda(ws, fila, c + n + 1, p, PORC, negrita=negrita,
                        relleno=relleno)
             c += por_bloque

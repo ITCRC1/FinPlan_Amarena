@@ -26,6 +26,7 @@
 import { useMemo } from "react";
 
 import type { PLDetail } from "@/lib/api";
+import { anioDeRotulo, rotuloVarianza, varianza } from "@/lib/varianza";
 
 const MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun",
                "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
@@ -70,10 +71,19 @@ const TD: React.CSSProperties = {
 const TDL: React.CSSProperties = { padding: "3px 9px", fontSize: 12 };
 const IZQ: React.CSSProperties = { borderLeft: "2px solid var(--border-medium)" };
 
-export default function Cierre({ datos, mes }: { datos: PLDetail; mes: number }) {
+export default function Cierre({ datos, mes, anios }: {
+  datos: PLDetail; mes: number;
+  /** Año de la principal y de la primera comparada, para orientar la Var. */
+  anios?: [number | null, number | null];
+}) {
   const vs = datos.versiones;
   const n = vs.length;
   const hayVar = n >= 2;
+  // Años distintos → año mayor − año menor (regla del owner, 2026-11-24).
+  const anioA = anios?.[0] ?? anioDeRotulo(vs[0]?.escenario);
+  const anioB = anios?.[1] ?? anioDeRotulo(vs[1]?.escenario);
+  const tituloVar = hayVar
+    ? rotuloVarianza(vs[0].escenario, anioA, vs[1].escenario, anioB) : undefined;
   const porBloque = n + (hayVar ? 2 : 0);
 
   const cortes = [
@@ -120,10 +130,12 @@ export default function Cierre({ datos, mes }: { datos: PLDetail; mes: number })
         const vals = series.map(s => suma(s, c.idx));
         const a = vals[0] ?? null;
         const b = hayVar ? (vals[1] ?? null) : null;
-        const d = a !== null && b !== null ? a - b : null;
+        const vr = a !== null && b !== null
+          ? varianza({ valor: a, anio: anioA }, { valor: b, anio: anioB }, 0) : null;
+        const d = vr ? vr.dif : null;
         // Sobre base cero no hay porcentaje: un 0% o un ∞ serían una lectura
         // inventada, y con enero a mayo en cero el caso se da seguido.
-        const p = d !== null && b ? d / Math.abs(b) : null;
+        const p = vr ? vr.pct : null;
         const col = (v: number | null) =>
           v !== null && v < 0 ? "var(--negative)" : undefined;
         return (
@@ -201,9 +213,9 @@ export default function Cierre({ datos, mes }: { datos: PLDetail; mes: number })
                 ))}
                 {hayVar && (
                   <>
-                    <th style={{ ...TD, fontSize: 10.5, fontWeight: 700,
+                    <th title={tituloVar} style={{ ...TD, fontSize: 10.5, fontWeight: 700,
                       color: "var(--text-secondary)" }}>Var $</th>
-                    <th style={{ ...TD, fontSize: 10.5, fontWeight: 700,
+                    <th title={tituloVar} style={{ ...TD, fontSize: 10.5, fontWeight: 700,
                       color: "var(--text-secondary)" }}>Var %</th>
                   </>
                 )}

@@ -6,7 +6,7 @@ import {
   ES_PROMEDIO, filasDeIngresos, totalDeIngresos, valorDeIngresos,
   type FuenteIngresos, type VistaIngresos,
 } from "@/lib/revenuePlanCortes";
-import { celdasDe, cortesDe, parDe, ROTULO_VAR, rotulosDeVersion,
+import { celdasDe, cortesDe, parDe, parOrientado, ROTULO_VAR, rotulosDeVersion,
          vistaDe } from "@/lib/tresCortes";
 
 /**
@@ -221,7 +221,10 @@ export function cuadroDelArmado(
         const desde = 1 + cortes.slice(0, ci).reduce(
           (acc, x) => acc + vista.columnas.length
                       + (parDe(x, todas, a.escenarios, vista) ? 1 : 0), 0);
-        const par = parDe(c, todas, a.escenarios, vista);
+        const par0 = parDe(c, todas, a.escenarios, vista);
+        // La fórmula resta en el MISMO orden que `celdasDe`: año mayor − año
+        // menor cuando el par es de años distintos (regla del owner, 2026-11-24).
+        const par = par0 ? parOrientado(par0, todas, a.escenarios) : null;
         return [
         // ⚠️ DOS líneas y la raya gruesa que abre el bloque: la misma cabecera
         // del P&L y de los checkbooks (owner, 2026-09-30).

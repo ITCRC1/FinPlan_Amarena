@@ -44,6 +44,7 @@ from app.db import get_session
 from app.engine import pl_engine
 from app.errores import ErrorApi
 from app.models.scenario import Scenario
+from app.varianza import invierte, varianza
 
 router = APIRouter(tags=["reports"])
 
@@ -90,6 +91,24 @@ RESULTADO = [
 CLASES = [("payroll", "Planilla"), ("opex", "OPEX"),
           ("cost", "Costo de ventas"),
           ("property", "Propiedad — todas las 8xxx")]
+
+
+def _var(comp: float, anio_comp, base: float, anio_base) -> tuple[float, float | None]:
+    """`(var, var_pct)` de una fila: `comp − base` y el % sobre |base|, como
+    siempre; con años distintos, año mayor − año menor y el % sobre |año menor|
+    (owner, 2026-11-24: «La variación es el año superior menos el año
+    inferior»). Con el uso normal —base = el año que termina, comparado = el
+    que viene— da lo mismo que antes; sólo cambia si se eligen al revés.
+    `var_pct` va en puntos porcentuales redondeados a 0,1 y es `None` sobre
+    base cero."""
+    var, pct = varianza(comp, anio_comp, base, anio_base, base_cero=0)
+    return var, (None if pct is None else round(100 * pct, 1))
+
+
+def _anios(a: dict, b: dict) -> tuple:
+    """Año del lado base y del comparado."""
+    return ((a.get("escenario") or {}).get("anio"),
+            (b.get("escenario") or {}).get("anio"))
 
 
 def _vacio():
@@ -159,13 +178,14 @@ def _fila(code: str, nombre: str, a: dict, b: dict, signo: int = 1) -> dict:
     pinta al revés.
     """
     sa, sb = _serie(a, code), _serie(b, code)
-    var = sb["anio"] - sa["anio"]
+    ay, by = _anios(a, b)
+    var, var_pct = _var(sb["anio"], by, sa["anio"], ay)
     return {
         "code": code, "nombre": nombre,
         "base": sa["anio"], "base_meses": [round(x, 2) for x in sa["meses"]],
         "comp": sb["anio"], "comp_meses": [round(x, 2) for x in sb["meses"]],
         "var": round(var, 2),
-        "var_pct": (round(100 * var / abs(sa["anio"]), 1) if sa["anio"] else None),
+        "var_pct": var_pct,
         "favorable": (var * signo) > 0 if abs(var) > 0.005 else None,
     }
 
@@ -225,29 +245,32 @@ def _por_departamento(a: dict, b: dict, clase: str, nombres: dict) -> list[dict]
         ta, tb = sum(ma), sum(mb)
         if abs(ta) < 0.005 and abs(tb) < 0.005:
             continue
-        var = tb - ta
+        ay, by = _anios(a, b)
+        var, var_pct = _var(tb, by, ta, ay)
         out.append({
             "code": dept, "nombre": nombres.get(dept, dept),
             "base": round(ta, 2), "base_meses": ma,
             "comp": round(tb, 2), "comp_meses": mb,
             "var": round(var, 2),
-            "var_pct": (round(100 * var / abs(ta), 1) if ta else None),
+            "var_pct": var_pct,
             # En un gasto, subir NO es favorable.
             "favorable": var < 0 if abs(var) > 0.005 else None,
         })
     return sorted(out, key=lambda x: -abs(x["comp"]))
 
 
-def _totales(filas: list[dict], nombre: str, signo: int = 1) -> dict:
+def _totales(filas: list[dict], nombre: str, signo: int = 1,
+             anios: tuple = (None, None)) -> dict:
     """La fila de total de un cuadro. Se calcula acá y no en la pantalla: dos
     vistas sumando por su cuenta terminan dando dos totales distintos."""
     ma = [round(sum(f["base_meses"][i] for f in filas), 2) for i in range(12)]
     mb = [round(sum(f["comp_meses"][i] for f in filas), 2) for i in range(12)]
     ta, tb = round(sum(ma), 2), round(sum(mb), 2)
-    var = round(tb - ta, 2)
+    var, var_pct = _var(tb, anios[1], ta, anios[0])
+    var = round(var, 2)
     return {"code": "TOTAL", "nombre": nombre, "base": ta, "base_meses": ma,
             "comp": tb, "comp_meses": mb, "var": var,
-            "var_pct": (round(100 * var / abs(ta), 1) if ta else None),
+            "var_pct": var_pct,
             "favorable": (var * signo) > 0 if abs(var) > 0.005 else None,
             "es_total": True}
 
@@ -279,6 +302,18 @@ def _narrativa(a: dict, b: dict, ka: dict, kb: dict,
         return "—" if v is None else "{:+.1f}%".format(v)
 
     ay, by = a["escenario"]["anio"], b["escenario"]["anio"]
+    # Con años distintos la variación es año mayor − año menor (owner,
+    # 2026-11-24), así que las frases «de X a Y» van del año menor al mayor:
+    # si el comparado es el año menor, se leen al revés para que el número y
+    # la frase digan lo mismo.
+    inv = invierte(by, ay)
+
+    def desde(x):
+        return x["comp"] if inv else x["base"]
+
+    def hasta(x):
+        return x["base"] if inv else x["comp"]
+
     bloques: list[dict] = []
 
     def bloque(titulo, tipo, lineas):
@@ -292,9 +327,9 @@ def _narrativa(a: dict, b: dict, ka: dict, kb: dict,
 
     # ── El titular ──────────────────────────────────────────────────────────
     titular = "El ingreso pasa de {} a {} ({})".format(
-        m(rev["base"]), m(rev["comp"]), p(rev["var_pct"]))
+        m(desde(rev)), m(hasta(rev)), p(rev["var_pct"]))
     if gop:
-        titular += ", y el GOP de {} a {}".format(m(gop["base"]), m(gop["comp"]))
+        titular += ", y el GOP de {} a {}".format(m(desde(gop)), m(hasta(gop)))
     bloque("El año en una frase", "titular", [titular + "."])
 
     # ── De dónde sale el ingreso ────────────────────────────────────────────
@@ -314,7 +349,7 @@ def _narrativa(a: dict, b: dict, ka: dict, kb: dict,
 
     # ── El gasto ────────────────────────────────────────────────────────────
     bloque("Qué pasa con el gasto", "normal",
-           ["{}: de {} a {} ({}).".format(x["nombre"], m(x["base"]), m(x["comp"]),
+           ["{}: de {} a {} ({}).".format(x["nombre"], m(desde(x)), m(hasta(x)),
                                           p(x["var_pct"]))
             for x in clases if abs(x["var"]) > 0.005])
 
@@ -322,13 +357,13 @@ def _narrativa(a: dict, b: dict, ka: dict, kb: dict,
     lineas = []
     if gop:
         lineas.append("El GOP mejora {} — de {} a {}.".format(
-            m(abs(gop["var"])), m(gop["base"]), m(gop["comp"]))
+            m(abs(gop["var"])), m(desde(gop)), m(hasta(gop)))
             if gop["var"] > 0 else
             "El GOP cae {} — de {} a {}.".format(
-                m(abs(gop["var"])), m(gop["base"]), m(gop["comp"])))
+                m(abs(gop["var"])), m(desde(gop)), m(hasta(gop))))
     if net:
         lineas.append("La utilidad neta cierra en {} contra {}.".format(
-            m(net["comp"]), m(net["base"])))
+            m(hasta(net)), m(desde(net))))
     mejor = max(deptos, key=lambda d: d["utilidad"]["var"], default=None)
     peor = min(deptos, key=lambda d: d["utilidad"]["var"], default=None)
     if mejor and abs(mejor["utilidad"]["var"]) > 0.005:
@@ -375,6 +410,7 @@ async def resumen_anual(
         nombres = await nombres_de_depto(session)
 
     ka, kb = _kpis(a), _kpis(b)
+    anios = _anios(a, b)
     # ⚠️ Las líneas declaradas en INGRESOS son las que tienen nombre lindo, pero
     # NO son todas: el motor emite más códigos REV_ (Private Bar, Tienda, Área
     # Recreativa, Other Rooms, los Rental…). Si sólo se listaran ésas, el total
@@ -399,13 +435,13 @@ async def resumen_anual(
     clases = []
     for c, nombre in CLASES:
         sa, sb = sum(a["gasto"][c]), sum(b["gasto"][c])
-        var = sb - sa
+        var, var_pct = _var(sb, anios[1], sa, anios[0])
         clases.append({
             "clase": c, "nombre": nombre,
             "base": round(sa, 2), "base_meses": [round(x, 2) for x in a["gasto"][c]],
             "comp": round(sb, 2), "comp_meses": [round(x, 2) for x in b["gasto"][c]],
             "var": round(var, 2),
-            "var_pct": (round(100 * var / abs(sa), 1) if sa else None),
+            "var_pct": var_pct,
             "favorable": var < 0 if abs(var) > 0.005 else None,
         })
 
@@ -428,17 +464,17 @@ async def resumen_anual(
         # muestre un corte distinto de las otras.
         "aperturas": {
             "ingresos": {"titulo": "Ingresos por línea", "filas": ingresos,
-                         "total": _totales(ingresos, "Total ingresos", +1)},
+                         "total": _totales(ingresos, "Total ingresos", +1, anios)},
             "opex": {"titulo": "OPEX por departamento", "filas": ap_opex,
-                     "total": _totales(ap_opex, "Total OPEX", -1)},
+                     "total": _totales(ap_opex, "Total OPEX", -1, anios)},
             "payroll": {"titulo": "Planilla por departamento", "filas": ap_pay,
-                        "total": _totales(ap_pay, "Total planilla", -1)},
+                        "total": _totales(ap_pay, "Total planilla", -1, anios)},
             "cost": {"titulo": "Costo de ventas por departamento", "filas": ap_cost,
-                     "total": _totales(ap_cost, "Total costo", -1)},
+                     "total": _totales(ap_cost, "Total costo", -1, anios)},
         },
         "totales": {
-            "ingresos": _totales(ingresos, "Total ingresos", +1),
-            "clases": _totales(clases, "Gasto total", -1),
+            "ingresos": _totales(ingresos, "Total ingresos", +1, anios),
+            "clases": _totales(clases, "Gasto total", -1, anios),
         },
         "narrativa": _narrativa(a, b, ka, kb, ingresos, resultado, deptos, clases),
     }

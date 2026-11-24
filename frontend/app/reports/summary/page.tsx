@@ -11,6 +11,7 @@ import {
 } from "@/lib/api";
 import { useEscenarioDe } from "@/lib/escenarioPreferido";
 import IrA from "@/components/IrA";
+import { varianza, rotuloVarianza } from "@/lib/varianza";
 
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 const TYPE_LABEL: Record<string,string> = { ACTUAL:"Actual", BUDGET:"Budget", FORECAST:"Forecast" };
@@ -88,11 +89,21 @@ export default function SummaryReportPage() {
   const a = cmp?.versions[0];
   const b = budgetId ? cmp?.versions[1] : undefined;
 
+  // Var: años distintos → año mayor − año menor, % sobre el año menor (regla
+  // del owner). Mismo año → Actual − Budget, como siempre.
+  const scnA = scenarios.find(s => s.id === actualId);
+  const scnB = budgetId ? scenarios.find(s => s.id === budgetId) : undefined;
+  const anioA = scnA?.year, anioB = scnB?.year;
+  const titVar = scnA && scnB ? rotuloVarianza(scnLabel(scnA), anioA, scnLabel(scnB), anioB) : undefined;
+  const difAnios = anioA != null && anioB != null && anioA !== anioB;
+
   const data = useMemo(() => METRICS.map(mt => {
     const aM = mt.get(a?.month), bM = mt.get(b?.month), aY = mt.get(a?.ytd), bY = mt.get(b?.ytd);
-    return { mt, aM, bM, vM: aM - bM, pM: bM ? (aM - bM) / Math.abs(bM) : 0,
-             aY, bY, vY: aY - bY, pY: bY ? (aY - bY) / Math.abs(bY) : 0 };
-  }), [a, b]);
+    const xM = varianza({ valor: aM, anio: anioA }, { valor: bM, anio: anioB }, 0);
+    const xY = varianza({ valor: aY, anio: anioA }, { valor: bY, anio: anioB }, 0);
+    return { mt, aM, bM, vM: xM.dif, pM: xM.pct ?? 0,
+             aY, bY, vY: xY.dif, pY: xY.pct ?? 0 };
+  }), [a, b, anioA, anioB]);
 
   const exportExcel = useCallback(async () => {
     // Los valores van como NÚMERO — antes viajaban ya formateados ("$1,234.00")
@@ -129,17 +140,17 @@ export default function SummaryReportPage() {
           { label: tc("metric"), ancho: 32, formato: "texto" },
           { label: `Actual ${MONTHS[month-1]}`, formato: usd },
           { label: "Budget", formato: usd },
-          { label: "Var $", formato: usd },
-          { label: "Var %", ancho: 10, formato: pc },
+          { label: difAnios ? `Var $ (${titVar})` : "Var $", formato: usd },
+          { label: difAnios ? `Var % (${titVar})` : "Var %", ancho: 10, formato: pc },
           { label: `YTD Actual ${MONTHS[month-1]}`, formato: usd },
           { label: "YTD Budget", formato: usd },
-          { label: "YTD Var $", formato: usd },
-          { label: "YTD Var %", ancho: 10, formato: pc },
+          { label: difAnios ? `YTD Var $ (${titVar})` : "YTD Var $", formato: usd },
+          { label: difAnios ? `YTD Var % (${titVar})` : "YTD Var %", ancho: 10, formato: pc },
         ],
         filas,
       }]);
     } catch (e) { setError(e instanceof Error ? e.message : t("excelFallo")); }
-  }, [data, month, b, t, tc]);
+  }, [data, month, b, t, tc, difAnios, titVar]);
 
   const th: React.CSSProperties = { textAlign:"right", padding:"6px 10px", fontSize:11, fontWeight:600, whiteSpace:"nowrap" };
   const td: React.CSSProperties = { textAlign:"right", padding:"5px 10px", fontSize:12, fontFamily:"var(--font-mono)" };
@@ -182,8 +193,8 @@ export default function SummaryReportPage() {
                 </tr>
                 <tr style={{ borderBottom:"1px solid var(--border-medium)", color:"var(--text-secondary)" }}>
                   <th style={{ textAlign:"left", padding:"6px 10px", fontSize:11 }}>{tc("indicator")}</th>
-                  <th style={{ ...th, borderLeft:"2px solid var(--border-medium)" }}>Actual</th><th style={th}>Budget</th><th style={th}>Var $</th><th style={th}>Var %</th>
-                  <th style={{ ...th, borderLeft:"2px solid var(--border-medium)" }}>Actual</th><th style={th}>Budget</th><th style={th}>Var $</th><th style={th}>Var %</th>
+                  <th style={{ ...th, borderLeft:"2px solid var(--border-medium)" }}>Actual</th><th style={th}>Budget</th><th style={th} title={titVar}>Var $</th><th style={th} title={titVar}>Var %</th>
+                  <th style={{ ...th, borderLeft:"2px solid var(--border-medium)" }}>Actual</th><th style={th}>Budget</th><th style={th} title={titVar}>Var $</th><th style={th} title={titVar}>Var %</th>
                 </tr>
               </thead>
               <tbody>

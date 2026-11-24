@@ -658,7 +658,12 @@ async def flow_through(
     (Full Year / YTD / mes). Categorías: Revenue(4xxx), Payroll(6xxx), OpEx(7xxx),
     Cost(5xxx), Property(8xxx) — con la regla de allocation — + EBITDA y Net del P&L.
     La variación es Principal − comparación con signo de impacto en utilidad (favorable +).
-    Si no se pasa `compare`, cae al Budget del año (compatibilidad)."""
+    Si no se pasa `compare`, cae al Budget del año (compatibilidad).
+
+    Owner, 2026-11-24: si la principal y la comparación son de AÑOS distintos,
+    la variación es «año mayor − año menor» (ver `app/varianza.py`); el signo de
+    impacto (gasto que sube = negativo) se aplica DESPUÉS sobre esa diferencia.
+    `variance_labels` dice cuál menos cuál para cada comparación."""
     from app.engine.payroll_calculator import total_entry
     from app.engine.recalculate import compute_pl_month
     from app.engine.pl_engine import get_line
@@ -735,15 +740,25 @@ async def flow_through(
         ("Net Profit", "net", True),
         ("EBITDA Before Capital", "ebitda", True),
     ]
+    from app.varianza import dif_var, rotulo_varianza
+    anios_comp = {cid: cobj.year for cid, cobj in comp_objs}
     rows = []
     for label, key, is_income in CATS:
-        # impacto en utilidad: ingreso = principal-comp; gasto = comp-principal
-        variances = [round((v[key] - c[key]) if is_income else (c[key] - v[key]), 2)
-                     for _, c in comp_cats]
+        # La diferencia orientada (mismo año: principal − comp; años distintos:
+        # año mayor − año menor) y luego el signo de impacto en utilidad:
+        # ingreso tal cual, gasto con el signo opuesto.
+        variances = []
+        for cid, c in comp_cats:
+            d = dif_var(v[key], c[key], scen.year, anios_comp.get(cid))
+            # `+ 0.0`: que un cero no viaje como «-0.0».
+            variances.append(round(d if is_income else -d, 2) + 0.0)
         rows.append({"concept": label, "variances": variances})
 
     return {"scenario_id": scenario_id, "months": months,
             "comparison_ids": [cid for cid, _ in comp_cats],
+            "variance_labels": [rotulo_varianza(f"{scen.type} {scen.year}", scen.year,
+                                                f"{cobj.type} {cobj.year}", cobj.year)
+                                for _, cobj in comp_objs],
             "has_data": bool(comp_cats), "rows": rows}
 
 

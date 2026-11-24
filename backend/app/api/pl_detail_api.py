@@ -338,7 +338,10 @@ async def pl_detail(
             "scenario_id": principal.id,
             "escenario": _nombre(principal),
             "year": principal.year,
+            # `year` va para orientar la variación («año mayor − año menor»,
+            # ver `app/varianza.py`).
             "versiones": [{"scenario_id": e.id, "escenario": _nombre(e),
+                           "year": e.year,
                            "kpis": await _kpis(s, e.id)} for e in escenarios],
             "club": await _socios(s, principal.id) if ambito == "club" else None,
             "filas": filas,

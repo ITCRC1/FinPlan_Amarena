@@ -37,7 +37,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { type EstadisticasCierre, type Scenario } from "@/lib/api";
 import {
-  ANCHO_DATO, ANCHO_ROTULO, cortesDe, estadisticasDeLosCortes, parDe, vistaDe,
+  ANCHO_DATO, ANCHO_ROTULO, cortesDe, estadisticasDeLosCortes, parDe, parOrientado, vistaDe,
 } from "@/lib/tresCortes";
 
 const num = (n: number | null | undefined) =>
@@ -319,10 +319,13 @@ export default function Estadisticas({ scenarioIds, etiquetas, mes, anio,
                   // ya formateado. Y va vacía si a alguno de los dos le falta:
                   // restar de la nada daría el valor entero disfrazado de
                   // variación.
-                  const xa = f.crudo && datos[ci]?.[par[0]]
-                    ? f.crudo(datos[ci]![par[0]]!) : null;
-                  const xb = f.crudo && datos[ci]?.[par[1]]
-                    ? f.crudo(datos[ci]![par[1]]!) : null;
+                  // Años distintos → año mayor − año menor (regla del owner,
+                  // 2026-11-24): el par ya viene en el orden en que se resta.
+                  const [pa, pb] = parOrientado(par, versiones, escenarios);
+                  const xa = f.crudo && datos[ci]?.[pa]
+                    ? f.crudo(datos[ci]![pa]!) : null;
+                  const xb = f.crudo && datos[ci]?.[pb]
+                    ? f.crudo(datos[ci]![pb]!) : null;
                   const v = xa === null || xb === null ? null : xa - xb;
                   return [...celdas, (
                     <td key={c.clave + "-var"}

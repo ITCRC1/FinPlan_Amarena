@@ -10,6 +10,7 @@ import {
 import { bajarCuadros, type FilaCuadro, type FormatoCol } from "@/lib/exportCuadro";
 import { elegir, useEscenarioDe } from "@/lib/escenarioPreferido";
 import IrA from "@/components/IrA";
+import { pctVar, rotuloVarianza } from "@/lib/varianza";
 
 const MK = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"] as const;
 function daysIn(year: number, m1: number): number { return new Date(year, m1, 0).getDate(); }
@@ -17,7 +18,7 @@ function daysIn(year: number, m1: number): number { return new Date(year, m1, 0)
 type Exp = { payroll: number; cos: number; opex: number };
 type RoomKpis = { avail: number; occ: number; pax: number; occPct: number; adr: number; revpar: number };
 type Vals = { annual: Record<string, number>; exp: Exp | null; months: { kpis: { rooms_available: number; rooms_occupied: number; guests: number } }[] };
-type Snap = { id: string; label: string; vals: Vals; kpis: RoomKpis | null };
+type Snap = { id: string; label: string; anio?: number; vals: Vals; kpis: RoomKpis | null };
 
 const GREEN = "var(--accent-green, #1A7F4B)", RED = "var(--accent-red, #C0392B)";
 
@@ -97,9 +98,12 @@ function mval(s: Snap | null, key: string): number {
   if (key === "NONOP") return s.vals.annual["TOTAL_NON_OP"] ?? 0;
   return s.vals.annual[key] ?? 0;
 }
-function deltaTxt(now: number, base: number, down: boolean): { txt: string; color: string } | null {
-  if (!base) return null;
-  const d = (now - base) / Math.abs(base) * 100;
+/** Var % de este escenario contra una referencia. Años distintos → año mayor −
+ *  año menor, sobre el año menor (regla del owner); mismo año → como siempre. */
+function deltaTxt(now: number, base: number, down: boolean, anioNow?: number, anioBase?: number): { txt: string; color: string } | null {
+  const p = pctVar(now, base, anioNow, anioBase, 0);
+  if (p === null) return null;
+  const d = p * 100;
   const good = down ? d < 0 : d > 0;
   return { txt: (d >= 0 ? "+" : "") + d.toFixed(1) + "%", color: d === 0 ? "var(--text-disabled)" : good ? GREEN : RED };
 }
@@ -152,7 +156,7 @@ export default function CommandCenterPage() {
     ]);
     const vals: Vals = { annual: pl.annual, exp, months: pl.months.map(m => ({ kpis: m.kpis })) };
     const kpis = (drv && drv.avail > 0) ? drv : kpisFromPL(vals);
-    return { id, label: sc ? `${sc.type} ${sc.version} ${sc.year}` : "—", vals, kpis };
+    return { id, label: sc ? `${sc.type} ${sc.version} ${sc.year}` : "—", anio: sc?.year, vals, kpis };
   }, []);
 
   const load = useCallback(async (sid: string, cids: string[], all: Scenario[]) => {
@@ -195,8 +199,7 @@ export default function CommandCenterPage() {
       label: mLabel(m) + (m.down ? t("xls.lowerIsBetter") : ""),
       es_total: !!m.strong, formato: "pct",
       valores: activos.map(x => {
-        const base = mval(x.c, m.key);
-        return base ? (mval(cur, m.key) - base) / Math.abs(base) : null;
+        return pctVar(mval(cur, m.key), mval(x.c, m.key), cur?.anio, x.c.anio, 0);
       }),
     }));
 
@@ -221,7 +224,8 @@ export default function CommandCenterPage() {
         { titulo: t("xls.varianceTitle", { esc: mio }), hoja: t("xls.varianceSheet"),
           subtitulo: t("xls.varianceSub"),
           columnas: [{ label: tc("indicator"), ancho: 34, formato: "texto" },
-                     ...activos.map(x => col("vs " + x.c.label, "pct"))],
+                     ...activos.map(x => col(cur && cur.anio != null && x.c.anio != null && cur.anio !== x.c.anio
+                       ? rotuloVarianza(cur.label, cur.anio, x.c.label, x.c.anio) : "vs " + x.c.label, "pct"))],
           filas: variacion },
         { titulo: t("teamProgress"), hoja: t("xls.progressSheet"),
           subtitulo: t("xls.progressSub"),
@@ -274,7 +278,7 @@ export default function CommandCenterPage() {
                 <tr>
                   <th style={{ textAlign: "left" }}>{tc("indicator")}</th>
                   <th style={{ textAlign: "right", color: "var(--brand)" }}>{t("thisScenario")}</th>
-                  {comps.map((c, i) => <th key={i} style={{ textAlign: "right" }}>{c ? c.label : "—"}</th>)}
+                  {comps.map((c, i) => <th key={i} style={{ textAlign: "right" }} title={c && cur ? rotuloVarianza(cur.label, cur.anio, c.label, c.anio) : undefined}>{c ? c.label : "—"}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -287,7 +291,7 @@ export default function CommandCenterPage() {
                       {comps.map((c, i) => {
                         if (!c) return <td key={i} style={{ ...td, color: "var(--text-disabled)" }}>—</td>;
                         const cv = mval(c, m.key);
-                        const d = deltaTxt(v, cv, !!m.down);
+                        const d = deltaTxt(v, cv, !!m.down, cur?.anio, c.anio);
                         return (
                           <td key={i} style={td}>
                             <div>{m.fmt(cv)}</div>

@@ -9,6 +9,7 @@ import {
 } from "@/lib/api";
 import { bajarCuadros, type FilaCuadro } from "@/lib/exportCuadro";
 import IrA from "@/components/IrA";
+import { difVar, invierte, rotuloVarianza } from "@/lib/varianza";
 
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 const MONTHS_EN = ["January","February","March","April","May","June","July","August","September","October","November","December"];
@@ -118,6 +119,18 @@ export default function RevenueMixPage() {
   const showRf = !!rfId && !!rv;
   const amt = (col: PLColumn | undefined, code: string) => col?.lines.find(l => l.line_code === code)?.amount_usd ?? 0;
   const pc = (a: number, b: number) => b ? (a - b) / b : (a ? null : 0);   // var % (a vs b)
+  // Años distintos → año mayor − año menor, % sobre |año menor| (regla del
+  // owner). Mismo año → Actual − comparación con `pc`, como siempre.
+  const scnA = scenarios.find(s => s.id === actId), scnB = scenarios.find(s => s.id === budId);
+  const scnR = scenarios.find(s => s.id === rfId);
+  const anioA = scnA?.year, anioB = scnB?.year, anioR = scnR?.year;
+  const dv = (a: number, b: number, anioC?: number) => difVar(a, b, anioA, anioC);
+  const pcv = (a: number, b: number, anioC?: number) =>
+    invierte(anioA, anioC) ? (a ? (b - a) / Math.abs(a) : (b ? null : 0)) : pc(a, b);
+  const titVarB = scnA && scnB ? rotuloVarianza(scnLabel(scnA), anioA, scnLabel(scnB), anioB) : undefined;
+  const titVarR = scnA && scnR ? rotuloVarianza(scnLabel(scnA), anioA, scnLabel(scnR), anioR) : undefined;
+  const difB = anioA != null && anioB != null && anioA !== anioB;
+  const difR = anioA != null && anioR != null && anioA !== anioR;
 
   /** Las líneas del motor que no están en `REV`. No se pierden: van al final.
    *  Una lista fija se queda corta callada cada vez que nace una línea. */
@@ -140,17 +153,19 @@ export default function RevenueMixPage() {
     const aM = amt(av?.month, code), bM = amt(bv?.month, code), rM = amt(rv?.month, code);
     const aY = amt(av?.ytd, code), bY = amt(bv?.ytd, code), rY = amt(rv?.ytd, code);
     return { code, label,
-             aM, bM, rM, vM: aM - bM, vMp: pc(aM, bM), vMr: aM - rM, vMrp: pc(aM, rM),
-             aY, bY, rY, vY: aY - bY, vYp: pc(aY, bY), vYr: aY - rY, vYrp: pc(aY, rY) };
-  }), [av, bv, rv, extras]); // eslint-disable-line react-hooks/exhaustive-deps
+             aM, bM, rM, vM: dv(aM, bM, anioB), vMp: pcv(aM, bM, anioB), vMr: dv(aM, rM, anioR), vMrp: pcv(aM, rM, anioR),
+             aY, bY, rY, vY: dv(aY, bY, anioB), vYp: pcv(aY, bY, anioB), vYr: dv(aY, rY, anioR), vYrp: pcv(aY, rY, anioR) };
+  }), [av, bv, rv, extras, anioA, anioB, anioR]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const tot = useMemo(() => ({
     aM: amt(av?.month, "TOTAL_REVENUES"), bM: amt(bv?.month, "TOTAL_REVENUES"), rM: amt(rv?.month, "TOTAL_REVENUES"),
     aY: amt(av?.ytd, "TOTAL_REVENUES"), bY: amt(bv?.ytd, "TOTAL_REVENUES"), rY: amt(rv?.ytd, "TOTAL_REVENUES"),
   }), [av, bv, rv]); // eslint-disable-line react-hooks/exhaustive-deps
-  const totVM = tot.aM - tot.bM, totVY = tot.aY - tot.bY;
-  const totVMr = tot.aM - tot.rM, totVYr = tot.aY - tot.rY;
-  const growM = tot.bM ? totVM / tot.bM : null, growY = tot.bY ? totVY / tot.bY : null;
+  const totVM = dv(tot.aM, tot.bM, anioB), totVY = dv(tot.aY, tot.bY, anioB);
+  const totVMr = dv(tot.aM, tot.rM, anioR), totVYr = dv(tot.aY, tot.rY, anioR);
+  const invB = invierte(anioA, anioB);
+  const growM = invB ? (tot.aM ? totVM / Math.abs(tot.aM) : null) : (tot.bM ? totVM / tot.bM : null);
+  const growY = invB ? (tot.aY ? totVY / Math.abs(tot.aY) : null) : (tot.bY ? totVY / tot.bY : null);
 
   const monthLeaders = [...rows].filter(r => r.vM > 0).sort((a, b) => b.vM - a.vM).slice(0, 5);
   const ytdLeaders = [...rows].filter(r => r.vY > 0).sort((a, b) => b.vY - a.vY).slice(0, 5);
@@ -171,8 +186,8 @@ export default function RevenueMixPage() {
     filas.push({
       label: "TOTAL", nivel: 0, es_total: true,
       valores: [
-        tot.aM, tot.bM, totVM, growM, ...(showRf ? [tot.rM, pc(tot.aM, tot.rM)] : []),
-        tot.aY, tot.bY, totVY, growY, ...(showRf ? [tot.rY, pc(tot.aY, tot.rY)] : []),
+        tot.aM, tot.bM, totVM, growM, ...(showRf ? [tot.rM, pcv(tot.aM, tot.rM, anioR)] : []),
+        tot.aY, tot.bY, totVY, growY, ...(showRf ? [tot.rY, pcv(tot.aY, tot.rY, anioR)] : []),
       ],
     });
 
@@ -200,11 +215,11 @@ export default function RevenueMixPage() {
     const grupo = (t2: string) => [
       { label: `${t2} · Actual`, ancho: 15, formato: "usd2" as const },
       { label: `${t2} · Budget`, ancho: 15, formato: "usd2" as const },
-      { label: `${t2} · Var $`, ancho: 15, formato: "usd2" as const },
-      { label: `${t2} · Var %`, ancho: 11, formato: "pct" as const },
+      { label: `${t2} · Var $${difB ? ` (${titVarB})` : ""}`, ancho: 15, formato: "usd2" as const },
+      { label: `${t2} · Var %${difB ? ` (${titVarB})` : ""}`, ancho: 11, formato: "pct" as const },
       ...(showRf ? [
         { label: `${t2} · Reforecast`, ancho: 15, formato: "usd2" as const },
-        { label: `${t2} · Var % vs RF`, ancho: 13, formato: "pct" as const },
+        { label: difR ? `${t2} · Var % (${titVarR})` : `${t2} · Var % vs RF`, ancho: 13, formato: "pct" as const },
       ] : []),
     ];
     try {
@@ -290,10 +305,10 @@ export default function RevenueMixPage() {
                     <th style={{ ...th, textAlign: "center", borderLeft: "1px solid var(--border-medium)", color: "var(--positive)" }} colSpan={showRf ? 6 : 4}>YTD {MONTHS_EN[month-1]}</th>
                   </tr>
                   <tr style={{ background: "var(--bg-header)", borderBottom: "1px solid var(--border-medium)" }}>
-                    <th style={{ ...th, borderLeft: "1px solid var(--border-medium)" }}>Actual</th><th style={th}>Budget</th><th style={th}>Var $</th><th style={th}>Var %</th>
-                    {showRf && <><th style={{ ...th, color: "#d8a657" }}>Reforecast</th><th style={{ ...th, color: "#d8a657" }}>Var %</th></>}
-                    <th style={{ ...th, borderLeft: "1px solid var(--border-medium)" }}>Actual</th><th style={th}>Budget</th><th style={th}>Var $</th><th style={th}>Var %</th>
-                    {showRf && <><th style={{ ...th, color: "#d8a657" }}>Reforecast</th><th style={{ ...th, color: "#d8a657" }}>Var %</th></>}
+                    <th style={{ ...th, borderLeft: "1px solid var(--border-medium)" }}>Actual</th><th style={th}>Budget</th><th style={th} title={titVarB}>Var $</th><th style={th} title={titVarB}>Var %</th>
+                    {showRf && <><th style={{ ...th, color: "#d8a657" }}>Reforecast</th><th style={{ ...th, color: "#d8a657" }} title={titVarR}>Var %</th></>}
+                    <th style={{ ...th, borderLeft: "1px solid var(--border-medium)" }}>Actual</th><th style={th}>Budget</th><th style={th} title={titVarB}>Var $</th><th style={th} title={titVarB}>Var %</th>
+                    {showRf && <><th style={{ ...th, color: "#d8a657" }}>Reforecast</th><th style={{ ...th, color: "#d8a657" }} title={titVarR}>Var %</th></>}
                   </tr>
                 </thead>
                 <tbody>
@@ -318,12 +333,12 @@ export default function RevenueMixPage() {
                     <td className="mono" style={{ ...td, fontWeight: 800, color: "var(--text-secondary)" }}>{money0(tot.bM)}</td>
                     <td className="mono" style={{ ...td, fontWeight: 800, color: varColor(totVM) }}>{money0(totVM)}</td>
                     <td className="mono" style={{ ...td, fontWeight: 800, color: varColor(totVM) }}>{pctv(growM)}</td>
-                    {showRf && <><td className="mono" style={{ ...td, fontWeight: 800, color: "var(--text-secondary)" }}>{money0(tot.rM)}</td><td className="mono" style={{ ...td, fontWeight: 800, color: varColor(totVMr) }}>{pctv(pc(tot.aM, tot.rM))}</td></>}
+                    {showRf && <><td className="mono" style={{ ...td, fontWeight: 800, color: "var(--text-secondary)" }}>{money0(tot.rM)}</td><td className="mono" style={{ ...td, fontWeight: 800, color: varColor(totVMr) }}>{pctv(pcv(tot.aM, tot.rM, anioR))}</td></>}
                     <td className="mono" style={{ ...td, fontWeight: 800, borderLeft: "1px solid var(--border-medium)" }}>{money0(tot.aY)}</td>
                     <td className="mono" style={{ ...td, fontWeight: 800, color: "var(--text-secondary)" }}>{money0(tot.bY)}</td>
                     <td className="mono" style={{ ...td, fontWeight: 800, color: varColor(totVY) }}>{money0(totVY)}</td>
                     <td className="mono" style={{ ...td, fontWeight: 800, color: varColor(totVY) }}>{pctv(growY)}</td>
-                    {showRf && <><td className="mono" style={{ ...td, fontWeight: 800, color: "var(--text-secondary)" }}>{money0(tot.rY)}</td><td className="mono" style={{ ...td, fontWeight: 800, color: varColor(totVYr) }}>{pctv(pc(tot.aY, tot.rY))}</td></>}
+                    {showRf && <><td className="mono" style={{ ...td, fontWeight: 800, color: "var(--text-secondary)" }}>{money0(tot.rY)}</td><td className="mono" style={{ ...td, fontWeight: 800, color: varColor(totVYr) }}>{pctv(pcv(tot.aY, tot.rY, anioR))}</td></>}
                   </tr>
                 </tbody>
               </table>

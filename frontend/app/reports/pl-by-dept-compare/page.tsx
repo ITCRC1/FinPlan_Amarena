@@ -8,6 +8,7 @@ import {
   type Scenario, type PLByDept,
 } from "@/lib/api";
 import { bajarCuadros, type FilaCuadro } from "@/lib/exportCuadro";
+import { rotuloVarianza, varianza } from "@/lib/varianza";
 import IrA from "@/components/IrA";
 
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
@@ -153,13 +154,16 @@ export default function PLByDeptCompareReportPage() {
   async function bajarExcel() {
     const nombreDe = (id: string) => { const s = scenarios.find(x => x.id === id); return s ? scnLabel(s) : "—"; };
     const hayVar = cols.length >= 2;
+    // Años distintos → año mayor − año menor (regla del owner); mismo año, la 2ª − la 1ª.
+    const anioDe = (id: string | undefined) => scenarios.find(x => x.id === id)?.year ?? null;
+    const anioA = anioDe(cols[1]), anioB = anioDe(cols[0]);
     const conVar = (base: (number | null)[]): (number | null)[] => {
       if (!hayVar) return base;
       const b = base[0], a = base[1];
-      const d = (a === null || b === null) ? null : a - b;
-      // Variación contra una base de cero no es infinito: no aplica.
-      const p = (d === null || b === null || Math.abs(b) < 0.005) ? null : d / Math.abs(b);
-      return [...base, d, p];
+      if (a === null || b === null) return [...base, null, null];
+      // Variación contra una base de cero no es infinito: no aplica (pct null).
+      const v = varianza({ valor: a, anio: anioA }, { valor: b, anio: anioB });
+      return [...base, v.dif, v.pct];
     };
     // En las filas de % la variación queda vacía: restar dos porcentajes no es una variación.
     const sinVar = (base: (number | null)[]): (number | null)[] => hayVar ? [...base, null, null] : base;
@@ -227,7 +231,7 @@ export default function PLByDeptCompareReportPage() {
           { label: tc("concept"), ancho: 46, formato: "texto" },
           ...cols.map(id => ({ label: nombreDe(id), ancho: 17, formato: "usd2" as const })),
           ...(hayVar ? [
-            { label: `Var $ (${nombreDe(cols[1])} − ${nombreDe(cols[0])})`, ancho: 20, formato: "usd2" as const },
+            { label: `Var $ (${rotuloVarianza(nombreDe(cols[1]), anioA, nombreDe(cols[0]), anioB)})`, ancho: 20, formato: "usd2" as const },
             { label: "Var %", ancho: 11, formato: "pct" as const },
           ] : []),
         ],

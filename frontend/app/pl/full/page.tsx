@@ -12,6 +12,7 @@ import {
 import { recalcularYContar } from "@/lib/recalcular";
 import { useEscenarioDe } from "@/lib/escenarioPreferido";
 import IrA from "@/components/IrA";
+import { varianza, rotuloVarianza } from "@/lib/varianza";
 
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 
@@ -359,15 +360,19 @@ export default function PLFullPage() {
     const col3Scn = scenarios.find(s => s.id === col3Id);
     const viewLbl = month === 0 ? "Full Year" : (ytd && month > 0 ? "YTD " : "") + MONTHS[month - 1];
     const usd: FormatoCol = "usd", pc: FormatoCol = "pct";
+    // Años distintos → año mayor − año menor (regla del owner); mismo año → 2vs1.
+    const a1 = col1Scn?.year, a2 = col2Scn?.year, a3 = col3Scn?.year;
+    const r2 = a1 != null && a2 != null && a1 !== a2 ? rotuloVarianza(scnLabel(col2Scn!), a2, scnLabel(col1Scn!), a1) : "2vs1";
+    const r3 = a1 != null && a3 != null && a1 !== a3 ? rotuloVarianza(scnLabel(col3Scn!), a3, scnLabel(col1Scn!), a1) : "3vs1";
     const columnas: ColumnaCuadro[] = [
       { label: tc("line"), ancho: 38, formato: "texto" },
       { label: col1Scn ? scnLabel(col1Scn) : "Col 1", formato: usd },
       { label: col2Scn ? scnLabel(col2Scn) : "Col 2", formato: usd },
-      { label: "Var $ (2vs1)", formato: usd },
-      { label: "Var % (2vs1)", ancho: 11, formato: pc },
+      { label: `Var $ (${r2})`, formato: usd },
+      { label: `Var % (${r2})`, ancho: 11, formato: pc },
       { label: col3Scn ? scnLabel(col3Scn) : "Col 3", formato: usd },
-      { label: "Var $ (3vs1)", formato: usd },
-      { label: "Var % (3vs1)", ancho: 11, formato: pc },
+      { label: `Var $ (${r3})`, formato: usd },
+      { label: `Var % (${r3})`, ancho: 11, formato: pc },
     ];
     const vacia = new Array(columnas.length - 1).fill(null) as (number|null)[];
 
@@ -402,17 +407,19 @@ export default function PLFullPage() {
         const v3 = maps.c3?.[ln.line_code] ?? 0;
         // Columna sin escenario = celda vacía, no cero.
         const hay2 = !!(maps.c1 && maps.c2), hay3 = !!(maps.c1 && maps.c3);
+        const x2 = varianza({ valor: v2, anio: a2 }, { valor: v1, anio: a1 });
+        const x3 = varianza({ valor: v3, anio: a3 }, { valor: v1, anio: a1 });
         filas.push({
           label: displayLineName(ln.line_name, isTotal || isHeader),
           nivel: isTotal ? 0 : 1, es_total: isTotal,
           valores: [
             maps.c1 ? v1 : null,
             maps.c2 ? v2 : null,
-            hay2 ? v2 - v1 : null,
-            hay2 && Math.abs(v1) > 0.005 ? (v2 - v1) / Math.abs(v1) : null,
+            hay2 ? x2.dif : null,
+            hay2 ? x2.pct : null,
             maps.c3 ? v3 : null,
-            hay3 ? v3 - v1 : null,
-            hay3 && Math.abs(v1) > 0.005 ? (v3 - v1) / Math.abs(v1) : null,
+            hay3 ? x3.dif : null,
+            hay3 ? x3.pct : null,
           ],
         });
       }
@@ -441,6 +448,9 @@ export default function PLFullPage() {
   const col1Scn = scenarios.find(s => s.id === col1Id);
   const col2Scn = scenarios.find(s => s.id === col2Id);
   const col3Scn = scenarios.find(s => s.id === col3Id);
+  // Rótulo «cuál menos cuál» de cada Var (año mayor − año menor, regla del owner).
+  const tit2 = col1Scn && col2Scn ? rotuloVarianza(scnLabel(col2Scn), col2Scn.year, scnLabel(col1Scn), col1Scn.year) : undefined;
+  const tit3 = col1Scn && col3Scn ? rotuloVarianza(scnLabel(col3Scn), col3Scn.year, scnLabel(col1Scn), col1Scn.year) : undefined;
 
   return (
     <>
@@ -722,14 +732,14 @@ export default function PLFullPage() {
             <th style={{ textAlign: "right", padding: "6px 8px", fontSize: 11, fontWeight: 700, color: "var(--text)", whiteSpace: "nowrap" }}>
               {col2Scn ? scnLabel(col2Scn) : col2Id ? "…" : "—"}
             </th>
-            <th style={{ textAlign: "right", padding: "6px 4px", fontSize: 10, color: "var(--text-dim)", whiteSpace: "nowrap" }}>Var $</th>
-            <th style={{ textAlign: "right", padding: "6px 8px", fontSize: 10, color: "var(--text-dim)", whiteSpace: "nowrap" }}>Var %</th>
+            <th style={{ textAlign: "right", padding: "6px 4px", fontSize: 10, color: "var(--text-dim)", whiteSpace: "nowrap" }} title={tit2}>Var $</th>
+            <th style={{ textAlign: "right", padding: "6px 8px", fontSize: 10, color: "var(--text-dim)", whiteSpace: "nowrap" }} title={tit2}>Var %</th>
             {/* Col 3 + variance */}
             <th style={{ textAlign: "right", padding: "6px 8px", fontSize: 11, fontWeight: 700, color: "var(--text)", whiteSpace: "nowrap" }}>
               {col3Scn ? scnLabel(col3Scn) : col3Id ? "…" : "—"}
             </th>
-            <th style={{ textAlign: "right", padding: "6px 4px", fontSize: 10, color: "var(--text-dim)", whiteSpace: "nowrap" }}>Var $</th>
-            <th style={{ textAlign: "right", padding: "6px 8px", fontSize: 10, color: "var(--text-dim)", whiteSpace: "nowrap" }}>Var %</th>
+            <th style={{ textAlign: "right", padding: "6px 4px", fontSize: 10, color: "var(--text-dim)", whiteSpace: "nowrap" }} title={tit3}>Var $</th>
+            <th style={{ textAlign: "right", padding: "6px 8px", fontSize: 10, color: "var(--text-dim)", whiteSpace: "nowrap" }} title={tit3}>Var %</th>
           </tr>
         </thead>
         <tbody>
@@ -760,10 +770,14 @@ export default function PLFullPage() {
                   const v1 = maps.c1?.[ln.line_code] ?? 0;
                   const v2 = maps.c2?.[ln.line_code] ?? 0;
                   const v3 = maps.c3?.[ln.line_code] ?? 0;
-                  const d2 = v2 - v1;
-                  const d3 = v3 - v1;
-                  const p2 = Math.abs(v1) > 0.005 ? (d2 / Math.abs(v1)) * 100 : null;
-                  const p3 = Math.abs(v1) > 0.005 ? (d3 / Math.abs(v1)) * 100 : null;
+                  // Años distintos → año mayor − año menor, % sobre el año menor
+                  // (regla del owner). Mismo año → col − Col 1, como siempre.
+                  const x2 = varianza({ valor: v2, anio: col2Scn?.year }, { valor: v1, anio: col1Scn?.year });
+                  const x3 = varianza({ valor: v3, anio: col3Scn?.year }, { valor: v1, anio: col1Scn?.year });
+                  const d2 = x2.dif;
+                  const d3 = x3.dif;
+                  const p2 = x2.pct != null ? x2.pct * 100 : null;
+                  const p3 = x3.pct != null ? x3.pct * 100 : null;
 
                   const amtColor = (v: number) =>
                     v < 0 ? "var(--negative)" : isStrong ? "var(--positive)" : "var(--text)";

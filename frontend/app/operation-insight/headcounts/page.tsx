@@ -10,6 +10,7 @@ import {
 } from "@/lib/api";
 import { bajarCuadros, type Cuadro, type FilaCuadro } from "@/lib/exportCuadro";
 import { useEscenarioDe } from "@/lib/escenarioPreferido";
+import { difVar, pctVar, rotuloVarianza } from "@/lib/varianza";
 import IrA from "@/components/IrA";
 
 const MONTHS_FALLBACK = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
@@ -102,6 +103,12 @@ export default function HeadcountsPage() {
     aHc: t.aHc + r.aHc, bHc: t.bHc + r.bHc, aFte: t.aFte + r.aFte, bFte: t.bFte + r.bFte, aCost: t.aCost + r.aCost, bCost: t.bCost + r.bCost,
   }), { aHc: 0, bHc: 0, aFte: 0, bFte: 0, aCost: 0, bCost: 0 }), [merged]);
 
+  /** Años de los dos selectores: si difieren, la Δ es año mayor − año menor
+   *  (regla del owner, 2026-11-24); mismo año, Actual − Budget como siempre. */
+  const anioA = scenarios.find(s => s.id === actualId)?.year ?? null;
+  const anioB = scenarios.find(s => s.id === budgetId)?.year ?? null;
+  const dv = (a: number, b: number) => difVar(a, b, anioA, anioB);
+
   // ── Mensual (12 meses) ──────────────────────────────────────────────────────
   const monRep = showSide === "actual" ? aMon : bMon;
 
@@ -122,7 +129,7 @@ export default function HeadcountsPage() {
   const AnnualRow = ({ r, strong }: { r: Merged; strong?: boolean }) => {
     // Solo FTE en pantalla — HC y Costo salen de la vista anual (siguen en el
     // Excel exportado, que trae el detalle completo).
-    const dFte = r.aFte - r.bFte;
+    const dFte = dv(r.aFte, r.bFte);
     const bg = strong ? "linear-gradient(90deg, #16234d, #244481)" : undefined;
     const fg = strong ? "#fff" : "var(--text-primary)";
     return (
@@ -162,16 +169,20 @@ export default function HeadcountsPage() {
     const aScn = scenarios.find(s => s.id === actualId), bScn = scenarios.find(s => s.id === budgetId);
     const nA = aScn ? scnLabel(aScn) : "Actual", nB = bScn ? scnLabel(bScn) : "Budget";
     const cuadros: Cuadro[] = [];
+    // Años distintos: el encabezado dice cuál menos cuál.
+    const dSub = anioA != null && anioB != null && anioA !== anioB
+      ? ` (${rotuloVarianza(nA, anioA, nB, anioB)})` : "";
 
     if (merged.length) {
       const fila = (r: Merged, total?: boolean): FilaCuadro => ({
         label: total ? "TOTAL" : `${r.dept_code} · ${r.dept_name}`,
         es_total: !!total,
         valores: [
-          r.aHc, r.bHc, r.aHc - r.bHc,
-          r.aFte, r.bFte, r.aFte - r.bFte,
-          r.aCost, r.bCost, r.aCost - r.bCost,
-          r.bCost ? (r.aCost - r.bCost) / Math.abs(r.bCost) : null,
+          r.aHc, r.bHc, dv(r.aHc, r.bHc),
+          r.aFte, r.bFte, dv(r.aFte, r.bFte),
+          r.aCost, r.bCost, dv(r.aCost, r.bCost),
+          // % sobre el año menor; base 0 → sin %, como antes.
+          pctVar(r.aCost, r.bCost, anioA, anioB, 0),
         ],
       });
       cuadros.push({
@@ -182,13 +193,13 @@ export default function HeadcountsPage() {
           { label: tc("department"), ancho: 34, formato: "texto" },
           { label: `HC ${nA}`, ancho: 12, formato: "num" },
           { label: `HC ${nB}`, ancho: 12, formato: "num" },
-          { label: "Δ HC", ancho: 10, formato: "num" },
+          { label: `Δ HC${dSub}`, ancho: 10, formato: "num" },
           { label: `FTE ${nA}`, ancho: 12, formato: "num1" },
           { label: `FTE ${nB}`, ancho: 12, formato: "num1" },
-          { label: "Δ FTE", ancho: 10, formato: "num1" },
+          { label: `Δ FTE${dSub}`, ancho: 10, formato: "num1" },
           { label: `${t("costo")} ${nA}`, ancho: 16, formato: "usd" },
           { label: `${t("costo")} ${nB}`, ancho: 16, formato: "usd" },
-          { label: `Δ ${t("costo")}`, ancho: 16, formato: "usd" },
+          { label: `Δ ${t("costo")}${dSub}`, ancho: 16, formato: "usd" },
           { label: "Var %", ancho: 10, formato: "pct" },
         ],
         filas: [...merged.map(r => fila(r)), fila({ dept_code: "", dept_name: "TOTAL", ...tot }, true)],
@@ -311,7 +322,7 @@ export default function HeadcountsPage() {
             <thead>
               <tr style={{ background: "var(--bg-header)" }}>
                 <th style={{ ...th, textAlign: "left" }}>{tc("department")}</th>
-                <th style={th}>FTE Act</th><th style={th}>FTE Bud</th><th style={th}>Δ FTE</th>
+                <th style={th}>FTE Act</th><th style={th}>FTE Bud</th><th style={th} title={rotuloVarianza("Actual", anioA, "Budget", anioB)}>Δ FTE</th>
               </tr>
             </thead>
             <tbody>

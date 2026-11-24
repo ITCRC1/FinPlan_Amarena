@@ -5,6 +5,7 @@ import { HOTEL_ID } from "@/lib/hotel";
 import { useEscenarioDe } from "@/lib/escenarioPreferido";
 import { bajarCuadros, type FilaCuadro } from "@/lib/exportCuadro";
 import IrA from "@/components/IrA";
+import { varianza, rotuloVarianza } from "@/lib/varianza";
 import {
   getScenarios, getPLMonthly, getBigPictureBreakdown,
   listBigPictureVersions, getBigPictureVersion, saveBigPictureVersion, deleteBigPictureVersion,
@@ -21,6 +22,8 @@ const REV_CODE_FOR_GROUP: Record<string, string> = {
 };
 
 type Col = Record<string, number>;
+/** El año que arma este tab (target_year del Big Picture). */
+const ANIO_BP = 2027;
 /** Ingresos por línea del P&L. Tienen que sumar EXACTO a `TOTAL_REVENUES`:
  *  lo que falte cae en `REV_OTHER`, que está pensado como residual de redondeo.
  *
@@ -281,9 +284,17 @@ export default function BigPicturePage() {
       </td>
     );
   }
+  // Var = Budget 2027 contra la base elegida: año mayor − año menor, % sobre el
+  // año menor (regla del owner). Con base 2026 da 2027 − 2026, como siempre.
+  const baseScn = scenarios.find(s => s.id === baseId);
+  const anioBase = baseScn?.year;
+  const vr = (vf: number, v27: number) => varianza({ valor: v27, anio: ANIO_BP }, { valor: vf, anio: anioBase }, 0.5);
+  const etqBase = baseScn ? `${baseScn.type.charAt(0)}${baseScn.type.slice(1).toLowerCase()} ${baseScn.year}` : "Base";
+  const titVar = rotuloVarianza(`Budget ${ANIO_BP}`, ANIO_BP, etqBase, anioBase);
   function varTds(vf: number, v27: number, strong = false) {
-    const d = v27 - vf;
-    const pct = Math.abs(vf) > 0.5 ? (d / Math.abs(vf) * 100) : null;
+    const x = vr(vf, v27);
+    const d = x.dif;
+    const pct = x.pct != null ? x.pct * 100 : null;
     const col = (x: number) => x > 0 ? "var(--positive)" : x < 0 ? "var(--negative)" : "var(--text-secondary)";
     return [
       <td key="vd" className="mono" style={{ ...cell, fontWeight: strong ? 800 : undefined, color: col(d) }}>{(d > 0 ? "+" : "") + fmt(d)}</td>,
@@ -337,14 +348,14 @@ export default function BigPicturePage() {
     const fila = (code: string, label: string, opts?: { total?: boolean; auto?: boolean }) => {
       const va = cols.ca?.[code] ?? 0, vb = cols.cb?.[code] ?? 0;
       const vf = cols.cf?.[code] ?? 0, v27 = cols.c27?.[code] ?? 0;
-      const d = v27 - vf;
+      const x = vr(vf, v27);
       filas.push({
         label, nivel: opts?.total ? 0 : 1, es_total: !!opts?.total,
         valores: [va, vb, vf,
           opts?.total || opts?.auto ? null : (growth[code] ?? 0) / 100,
-          v27, d,
+          v27, x.dif,
           // Var % contra una base de cero no es infinito, es "no aplica".
-          Math.abs(vf) > 0.5 ? d / Math.abs(vf) : null],
+          x.pct],
       });
     };
 
@@ -405,8 +416,8 @@ export default function BigPicturePage() {
       { label: names.f + " (base)", formato: "usd" as const },
       { label: t("growthPct"), ancho: 10, formato: "pct" as const },
       { label: "Budget 2027", ancho: 16, formato: "usd" as const },
-      { label: "Var $", formato: "usd" as const },
-      { label: "Var %", ancho: 10, formato: "pct" as const },
+      { label: `Var $ (${titVar})`, formato: "usd" as const },
+      { label: `Var % (${titVar})`, ancho: 10, formato: "pct" as const },
     ];
     try {
       await bajarCuadros("Big_Picture_2027", [
@@ -502,8 +513,8 @@ export default function BigPicturePage() {
               <th style={{ textAlign: "right", padding: "9px 12px", color: "var(--text-secondary)" }}>{names.f}</th>
               <th style={{ textAlign: "center", padding: "9px 12px", color: "var(--brand)" }}>{t("growthPct")}</th>
               <th style={{ textAlign: "right", padding: "9px 12px", color: "var(--brand)" }}>Budget 2027</th>
-              <th style={{ textAlign: "right", padding: "9px 12px", color: "var(--text-secondary)" }} title="Budget 2027 − Forecast 2026">Var $</th>
-              <th style={{ textAlign: "right", padding: "9px 12px", color: "var(--text-secondary)", fontStyle: "italic" }}>Var %</th>
+              <th style={{ textAlign: "right", padding: "9px 12px", color: "var(--text-secondary)" }} title={titVar}>Var $</th>
+              <th style={{ textAlign: "right", padding: "9px 12px", color: "var(--text-secondary)", fontStyle: "italic" }} title={titVar}>Var %</th>
             </tr>
           </thead>
           <tbody>

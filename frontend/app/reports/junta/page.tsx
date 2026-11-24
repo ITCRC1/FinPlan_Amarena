@@ -179,7 +179,7 @@ export default function JuntaPage() {
 
   const vs: Version[] = useMemo(() => orden.map(id => {
     const s = scenarios.find(x => x.id === id);
-    return { id, label: s ? scnLabel(s) : "—", col: cols[id] };
+    return { id, label: s ? scnLabel(s) : "—", col: cols[id], anio: s?.year ?? null };
   }), [orden, scenarios, cols]);
 
   const elegir = (i: number, id: string) => fijar[i]?.(id);

@@ -7,6 +7,7 @@ import { useEscenarioDe } from "@/lib/escenarioPreferido";
 import { HOTEL_ID } from "@/lib/hotel";
 import { useHotel } from "@/lib/useHotel";
 import IrA from "@/components/IrA";
+import { difVar, rotuloVarianza } from "@/lib/varianza";
 
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 const TYPE_LABEL: Record<string,string> = { ACTUAL:"Actual", BUDGET:"Budget", FORECAST:"Forecast" };
@@ -182,6 +183,11 @@ export default function YTDReportPage() {
   const pl2 = plById[compId] ?? null;
   const scn1 = scenarios.find(s => s.id === mainId);
   const scn2 = scenarios.find(s => s.id === compId);
+  // Var del YTD: años distintos → año mayor − año menor (regla del owner);
+  // mismo año → principal − comparación, como siempre.
+  const anio1 = scn1?.year, anio2 = scn2?.year;
+  const titVar = scn1 && scn2 ? rotuloVarianza(scnLabel(scn1), anio1, scnLabel(scn2), anio2) : undefined;
+  const difAnios = anio1 != null && anio2 != null && anio1 !== anio2;
 
   // months to show: 1..through + YTD col + Full Year col
   const monthCols = useMemo(() => Array.from({ length: through }, (_, i) => i + 1), [through]);
@@ -198,7 +204,7 @@ export default function YTDReportPage() {
       { label: ytdCol, formato: "usd" as FormatoCol },
       ...(pl2 ? [
         { label: compCol, formato: "usd" as FormatoCol },
-        { label: "Var", ancho: 12, formato: "usd" as FormatoCol },
+        { label: difAnios && titVar ? `Var (${titVar})` : "Var", ancho: 12, formato: "usd" as FormatoCol },
       ] : []),
       { label: "Full Year", formato: "usd" as FormatoCol },
     ];
@@ -229,7 +235,7 @@ export default function YTDReportPage() {
         valores: [
           ...monthCols.map(m => getDisplayVal(pl1, r.code, m)),
           ytdV,
-          ...(pl2 ? [compV, compV === null ? null : ytdV - compV] : []),
+          ...(pl2 ? [compV, compV === null ? null : difVar(ytdV, compV, anio1, anio2)] : []),
           getDisplayVal(pl1, r.code, 0),
         ],
       });
@@ -247,7 +253,7 @@ export default function YTDReportPage() {
       // para un fallo de descarga alcanza con avisar sin perder lo que se ve.
       alert(e instanceof Error ? e.message : t("excelFallo"));
     }
-  }, [pl1, pl2, scn1, scn2, monthCols, through, hotel, t, tc]);
+  }, [pl1, pl2, scn1, scn2, monthCols, through, hotel, t, tc]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // El error se mira ANTES que el "cargando": si el P&L falla, `pl1` se queda
   // en nulo y la condicion de abajo taparia el mensaje con un cartel eterno.
@@ -277,7 +283,7 @@ export default function YTDReportPage() {
         {(() => {
           const ytdV = getDisplayVal(pl1, rowCode, through, true);
           const compYtdV = pl2 ? getDisplayVal(pl2, rowCode, through, true) : null;
-          const delta = compYtdV !== null ? ytdV - compYtdV : null;
+          const delta = compYtdV !== null ? difVar(ytdV, compYtdV, anio1, anio2) : null;
           const isExpense = rowCode.includes("EXPENSES") || rowCode.includes("TAXES");
           const isGood = delta !== null && (isExpense ? delta < 0 : delta > 0);
           const dColor = delta === null || Math.abs(delta) < 0.5 ? "var(--text-secondary)" : (isGood ? "var(--positive)" : "var(--negative)");
@@ -376,7 +382,7 @@ export default function YTDReportPage() {
               <th style={{ textAlign: "right", padding: "6px 8px", minWidth: COL_W, fontSize: 11, fontWeight: 700, color: "var(--positive)", borderLeft: "2px solid var(--border-medium)" }}>{ytdLabel}</th>
               {pl2 && <>
                 <th style={{ textAlign: "right", padding: "6px 8px", minWidth: COL_W, fontSize: 11, fontWeight: 600, color: "var(--text-secondary)" }}>{compYtdLabel}</th>
-                <th style={{ textAlign: "right", padding: "6px 6px", minWidth: 72, fontSize: 11, color: "var(--text-secondary)" }}>Var</th>
+                <th style={{ textAlign: "right", padding: "6px 6px", minWidth: 72, fontSize: 11, color: "var(--text-secondary)" }} title={titVar}>Var</th>
               </>}
               {/* Full Year */}
               <th style={{ textAlign: "right", padding: "6px 8px", minWidth: COL_W, fontSize: 11, fontWeight: 600, color: "var(--text-secondary)", borderLeft: "1px solid var(--border-medium)" }}>Full Year</th>

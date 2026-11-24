@@ -38,13 +38,17 @@ function cargar(rel, inyecta = {}) {
   return mod.exports;
 }
 
-const T = cargar("lib/tresCortes.ts");
+// La regla de la variación (año mayor − año menor) vive en `lib/varianza.ts`.
+const VZ = cargar("lib/varianza.ts");
+const T = cargar("lib/tresCortes.ts", { difVar: VZ.difVar, invierte: VZ.invierte });
 const P = cargar("lib/planningReport.ts", {
   componentesDelPL: T.componentesDelPL,
   OPERANDOS_DE_LA_CASCADA: T.OPERANDOS_DE_LA_CASCADA,
   resultadosDelPL: T.resultadosDelPL,
   rotuloAmbito: T.rotuloAmbito,
   suma: T.suma,
+  anioDeRotulo: VZ.anioDeRotulo,
+  invierte: VZ.invierte,
 });
 
 let fallos = 0;
@@ -54,6 +58,28 @@ function ok(cond, que) {
   if (!cond) { fallos++; console.log(`  ✗ ${que}`); }
 }
 const CENT = 0.011;
+
+/* ── lib/varianza.ts: año mayor − año menor (owner, 2026-11-24) ─────────── */
+{
+  // El ejemplo del owner: A = Forecast 2026, B = Budget 2027.
+  const f26 = 2519235.51, b27 = f26 + 972362.31;
+  const v = VZ.varianza({ valor: f26, anio: 2026 }, { valor: b27, anio: 2027 });
+  ok(Math.abs(v.dif - 972362.31) < CENT, "varianza: Budget 2027 − Forecast 2026 sale positiva");
+  ok(Math.abs(v.pct - 972362.31 / f26) < 1e-9, "varianza: el % va sobre el año menor");
+  ok(v.invertida && v.base === f26, "varianza: marca la resta invertida");
+  const w = VZ.varianza({ valor: b27, anio: 2027 }, { valor: f26, anio: 2026 });
+  ok(Math.abs(w.dif - v.dif) < CENT && Math.abs(w.pct - v.pct) < 1e-12,
+     "varianza: mismo resultado con las columnas al revés");
+  const m = VZ.varianza({ valor: 80, anio: 2026 }, { valor: 100, anio: 2026 });
+  ok(m.dif === -20 && m.pct === -0.2 && !m.invertida, "varianza: mismo año, A − B como siempre");
+  const s = VZ.varianza({ valor: 80 }, { valor: 100, anio: 2027 });
+  ok(s.dif === -20, "varianza: sin año, A − B como siempre");
+  ok(VZ.varianza({ valor: 5, anio: 2026 }, { valor: 0, anio: 2026 }).pct === null,
+     "varianza: base cero → sin %");
+  ok(VZ.rotuloVarianza("Forecast 2026", 2026, "Budget 2027", 2027) === "Budget 2027 − Forecast 2026",
+     "rotuloVarianza: dice cuál menos cuál");
+  ok(VZ.anioDeRotulo("BUDGET Working 2027") === 2027, "anioDeRotulo lee el año");
+}
 
 /* ── Datos sintéticos ───────────────────────────────────────────────────── */
 

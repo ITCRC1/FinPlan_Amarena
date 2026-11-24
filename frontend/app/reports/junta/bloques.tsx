@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import type { PLColumn, PayrollDeptReport, PLMonthly, CashFlowBudget, PLByDept } from "@/lib/api";
 import type { Version } from "./versiones";
+import { invierte, signoVar } from "@/lib/varianza";
 
 /**
  * Bloques de contenido de la Presentación a la Junta.
@@ -42,6 +43,12 @@ function Vacio({ que }: { que: string }) {
   );
 }
 
+/** El rótulo de la Δ de `v` contra la presentada. Años distintos → dice cuál
+ *  menos cuál, año mayor − año menor (regla del owner, 2026-11-24). */
+export function rotuloDelta(v0: Version | undefined, v: Version): string {
+  return invierte(v0?.anio, v.anio) ? `Δ ${v.label} − ${v0?.label}` : `Δ vs ${v0?.label}`;
+}
+
 /** Encabezado: el escenario que se presenta y, detrás, cada comparación seguida
  *  de su variación CONTRA ÉL. Así la junta lee "contra el presupuesto anterior
  *  estamos +X, contra el forecast +Y" sin tener que restar de cabeza. */
@@ -54,7 +61,7 @@ function Cabecera({ vs, primera }: { vs: Version[]; primera: string }) {
         {vs.slice(1).map(v => (
           <>
             <th key={v.id} style={th}>{v.label}</th>
-            <th key={`${v.id}-d`} style={{ ...th, color: GOLD }}>Δ vs {vs[0]?.label}</th>
+            <th key={`${v.id}-d`} style={{ ...th, color: GOLD }}>{rotuloDelta(vs[0], v)}</th>
           </>
         ))}
       </tr>
@@ -86,11 +93,15 @@ export function relativo(a: number, b: number): number | null {
 /** Variación del escenario presentado contra UNA comparación: monto y %, juntos.
  *  En porcentajes va en PUNTOS y sin ratio: decir que la ocupación "subió 41%"
  *  cuando pasó de 30.8% a 43.5% confunde; son 12.7 puntos. */
-function CeldaVar({ a, b, puntos, fmt }: {
+function CeldaVar({ a, b, puntos, fmt, anioA, anioB }: {
   a: number; b: number; puntos?: boolean; fmt: (v: number) => string;
+  /** Años de la presentada (`a`) y de la comparación (`b`). */
+  anioA?: number | null; anioB?: number | null;
 }) {
-  const d = a - b;
-  const rel = puntos ? null : relativo(a, b);
+  // Años distintos → año mayor − año menor, % sobre el año menor (regla del owner).
+  const inv = invierte(anioA, anioB);
+  const d = inv ? b - a : a - b;
+  const rel = puntos ? null : (inv ? relativo(b, a) : relativo(a, b));
   const color = Math.abs(d) < 0.005 ? "var(--text-disabled)" : d > 0 ? "var(--positive, #1A7F4B)" : "var(--negative)";
   return (
     <td className="mono" style={{ ...td, color }}>
@@ -171,7 +182,7 @@ export function TablaSerie({ vs, filas: filasTodas, primera }: { vs: Version[]; 
                   <>
                     <td key={v.id} className="mono" style={sub}>{v.col ? fmt(f.get(v.col, v)) : "—"}</td>
                     {v.col && vs[0]?.col
-                      ? <CeldaVar key={`${v.id}-d`} a={f.get(vs[0].col, vs[0])} b={f.get(v.col, v)} puntos={f.puntos} fmt={fmt} />
+                      ? <CeldaVar key={`${v.id}-d`} a={f.get(vs[0].col, vs[0])} b={f.get(v.col, v)} puntos={f.puntos} fmt={fmt} anioA={vs[0].anio} anioB={v.anio} />
                       : <td key={`${v.id}-d`} style={td}>—</td>}
                   </>
                 ))}
@@ -305,10 +316,14 @@ export function Estacionalidad({ mensuales, vs, modo }: {
                   if (!a || !b) return null;
                   return (
                     <tr key={`d-${met.lab}-${v.id}`} style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                      <td style={{ ...tdL, fontSize: 11.5, color: GOLD }}>Δ vs {v.label}</td>
+                      <td style={{ ...tdL, fontSize: 11.5, color: GOLD }}>
+                        {invierte(principal.anio, v.anio) ? `Δ ${v.label} − ${principal.label}` : `Δ vs ${v.label}`}
+                      </td>
                       {MESES.map((_, j) => {
-                        const x = a.months?.[j], y = b.months?.[j];
-                        if (!x || !y) return <td key={j} style={td}>—</td>;
+                        const x0 = a.months?.[j], y0 = b.months?.[j];
+                        if (!x0 || !y0) return <td key={j} style={td}>—</td>;
+                        // Años distintos → año mayor − año menor (regla del owner).
+                        const [x, y] = invierte(principal.anio, v.anio) ? [y0, x0] : [x0, y0];
                         const d = met.val(x) - met.val(y);
                         const base = met.val(y);
                         const rel = (!met.puntos && base !== 0) ? (met.val(x) / base - 1) * 100 : null;
@@ -431,7 +446,11 @@ function UnDepartamento({ vs, d, porDepto }: {
   const prev = vs.length >= 2 ? vs[1]?.col : undefined;
   if (!ult) return null;
 
-  const ft = prev ? flowThrough(ult, prev, d.key) : null;
+  const ft0 = prev ? flowThrough(ult, prev, d.key) : null;
+  // El % no cambia con el orden (las dos restas se voltean juntas); el monto
+  // del caso «plano» sí: año mayor − año menor (regla del owner).
+  const ft: FT = ft0 && "plano" in ft0
+    ? { plano: true, dProf: ft0.dProf * signoVar(vs[0]?.anio, vs[1]?.anio) } : ft0;
   const pctFT = ft && "pct" in ft ? ft.pct : null;
 
   /** El P&L da el gasto directo del depto en UNA línea (OPEX_x). El desglose
@@ -541,7 +560,7 @@ export function PlanillaHeadcount({ vs, reportes }: { vs: Version[]; reportes: R
                     <>
                       <td key={v.id} className="mono" style={sub}>{r ? fmt(get(r)) : "—"}</td>
                       {r && rp
-                        ? <CeldaVar key={`${v.id}-d`} a={a} b={get(r)} fmt={fmt} />
+                        ? <CeldaVar key={`${v.id}-d`} a={a} b={get(r)} fmt={fmt} anioA={ult.anio} anioB={v.anio} />
                         : <td key={`${v.id}-d`} style={td}>—</td>}
                     </>
                   );
@@ -562,7 +581,7 @@ export function PlanillaHeadcount({ vs, reportes }: { vs: Version[]; reportes: R
           {vs.slice(1).map(v => (
             <>
               <th key={v.id} style={th}>{v.label}</th>
-              <th key={`${v.id}-d`} style={{ ...th, color: GOLD }}>Δ vs {vs[0]?.label}</th>
+              <th key={`${v.id}-d`} style={{ ...th, color: GOLD }}>{rotuloDelta(vs[0], v)}</th>
             </>
           ))}
         </tr></thead>
@@ -579,7 +598,7 @@ export function PlanillaHeadcount({ vs, reportes }: { vs: Version[]; reportes: R
                 return (
                   <>
                     <td key={v.id} className="mono" style={sub}>{dinero(otro.total_annual)}</td>
-                    <CeldaVar key={`${v.id}-d`} a={dp.total_annual} b={otro.total_annual} fmt={dinero} />
+                    <CeldaVar key={`${v.id}-d`} a={dp.total_annual} b={otro.total_annual} fmt={dinero} anioA={ult.anio} anioB={v.anio} />
                   </>
                 );
               })}
@@ -669,7 +688,7 @@ export function Caja({ cajas, vs }: { cajas: Record<string, CashFlowBudget | nul
           {vs.slice(1).map(v => (
             <>
               <th key={v.id} style={th}>{v.label}</th>
-              <th key={`${v.id}-d`} style={{ ...th, color: GOLD }}>Δ vs {vs[0]?.label}</th>
+              <th key={`${v.id}-d`} style={{ ...th, color: GOLD }}>{rotuloDelta(vs[0], v)}</th>
             </>
           ))}
         </tr></thead>
@@ -686,7 +705,7 @@ export function Caja({ cajas, vs }: { cajas: Record<string, CashFlowBudget | nul
                   return (
                     <>
                       <td key={v.id} className="mono" style={sub}>{dinero(valor(c, r.k))}</td>
-                      <CeldaVar key={`${v.id}-d`} a={a} b={valor(c, r.k)} fmt={dinero} />
+                      <CeldaVar key={`${v.id}-d`} a={a} b={valor(c, r.k)} fmt={dinero} anioA={principal.anio} anioB={v.anio} />
                     </>
                   );
                 })}
@@ -736,14 +755,19 @@ export function Caja({ cajas, vs }: { cajas: Record<string, CashFlowBudget | nul
             if (!hayFila(cf, concepto) || !hayFila(cajas[v.id], concepto)) return null;
             return (
               <tr key={`d-${v.id}`} style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                <td style={{ ...tdL, fontSize: 11.5, color: GOLD }}>Δ vs {v.label}</td>
+                <td style={{ ...tdL, fontSize: 11.5, color: GOLD }}>
+                  {invierte(principal.anio, v.anio) ? `Δ ${v.label} − ${principal.label}` : `Δ vs ${v.label}`}
+                </td>
                 {MESES.map((_, j) => {
-                  const d = mes(cf, concepto, j) - mes(cajas[v.id], concepto, j);
+                  // Años distintos → año mayor − año menor (regla del owner).
+                  const d = (mes(cf, concepto, j) - mes(cajas[v.id], concepto, j))
+                    * signoVar(principal.anio, v.anio);
                   const color = Math.abs(d) < 0.5 ? "var(--text-disabled)" : d > 0 ? "var(--positive, #1A7F4B)" : "var(--negative)";
                   return <td key={j} className="mono" style={{ ...td, fontSize: 11, color }}>{dinero(d)}</td>;
                 })}
                 <td className="mono" style={{ ...td, fontSize: 11, fontWeight: 800, color: GOLD }}>
-                  {dinero(valor(cf, concepto) - valor(cajas[v.id], concepto))}
+                  {dinero((valor(cf, concepto) - valor(cajas[v.id], concepto))
+                    * signoVar(principal.anio, v.anio))}
                 </td>
               </tr>
             );

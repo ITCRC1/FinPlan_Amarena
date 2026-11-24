@@ -116,19 +116,21 @@ def test_cada_CAPITULO_del_cierre_declara_sus_formulas():
 
     # El P&L completo y el Estado de Resultados: la variacion y los totales.
     pl = bloque("function cuadroPL(", "function cuadroSimple(")
-    assert "resta: [cA, cB]" in pl
+    # `restaAB` orienta la resta (años distintos → año mayor − año menor,
+    # owner 2026-11-24); sigue siendo la fórmula `=A-B` de las dos columnas.
+    assert "resta: restaAB(cA, cB)" in pl
     assert "filas[filas.length - 1].suma_de" in pl
 
     estado = bloque("function cuadroEstado(", "function cuadroSummary(")
-    assert "resta: [cA + bi * ancho, cB + bi * ancho]" in estado
+    assert "resta: restaAB(cA + bi * ancho, cB + bi * ancho)" in estado
     assert "COMPONENTES_ESTADO[f.code]" in estado
 
     summary = bloque("function cuadroSummary(", "function cuadroPL(")
-    assert "resta: [base, base + 1]" in summary
+    assert "resta: restaAB(base, base + 1)" in summary
     assert "filas[iTotalRev].suma_de = partesRev" in summary
 
     clase = bloque("function cuadroClase(", "El documento de cierre")
-    assert "resta: [cA, cB]" in clase
+    assert "resta: restaAB(cA, cB)" in clase
     assert "filas[filas.length - 1].suma_de = orden.map(" in clase
 
     doce = bloque("doce: async () =>", "trescortes: async () =>")

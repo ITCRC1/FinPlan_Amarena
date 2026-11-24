@@ -13,6 +13,7 @@ import MembresiasDashboard from "@/components/MembresiasDashboard";
 import { useHotel } from "@/lib/useHotel";
 import { useEscenarioDe } from "@/lib/escenarioPreferido";
 import IrA from "@/components/IrA";
+import { varianza, difVar, rotuloVarianza } from "@/lib/varianza";
 
 // Los meses salen de `months.short` del catálogo; esto queda de respaldo.
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
@@ -195,13 +196,23 @@ export default function DashboardPage() {
   const cLab = compScn ? scnLabel(compScn) : t("compareWith");
   const c2Lab = comp2Scn ? scnLabel(comp2Scn) : t("compare2");
   const lineComps = (code: string) => [
-    { value: compPL ? lineVal(compPL, code, month, useYtd) : null, label: cLab },
-    { value: comp2PL ? lineVal(comp2PL, code, month, useYtd) : null, label: c2Lab },
+    { value: compPL ? lineVal(compPL, code, month, useYtd) : null, label: cLab, anio: compScn?.year },
+    { value: comp2PL ? lineVal(comp2PL, code, month, useYtd) : null, label: c2Lab, anio: comp2Scn?.year },
   ];
   const kpiComps = (fn: (pl: PLMonthly, m: number, y: boolean) => number) => [
-    { value: compPL ? fn(compPL, month, useYtd) : null, label: cLab },
-    { value: comp2PL ? fn(comp2PL, month, useYtd) : null, label: c2Lab },
+    { value: compPL ? fn(compPL, month, useYtd) : null, label: cLab, anio: compScn?.year },
+    { value: comp2PL ? fn(comp2PL, month, useYtd) : null, label: c2Lab, anio: comp2Scn?.year },
   ];
+  // Variación principal vs cada comparación: años distintos → año mayor − año
+  // menor, % sobre el año menor (regla del owner). Mismo año → principal − comp.
+  const anioMain = mainScn?.year;
+  const vr = (v1: number, vc: number, anioC?: number) => varianza({ valor: v1, anio: anioMain }, { valor: vc, anio: anioC }, 0.5);
+  const nMainLab = mainScn ? scnLabel(mainScn) : t("main");
+  const titVar1 = compScn ? rotuloVarianza(nMainLab, anioMain, cLab, compScn.year) : undefined;
+  const titVar2 = comp2Scn ? rotuloVarianza(nMainLab, anioMain, c2Lab, comp2Scn.year) : undefined;
+  // Encabezado del Excel: «Δ vs X» si mismo año; «Budget 2027 − Forecast 2026» si no.
+  const etqVar = (pref: string, otro: string, anioC?: number) =>
+    anioMain != null && anioC != null && anioMain !== anioC ? `${pref} ${rotuloVarianza(nMainLab, anioMain, otro, anioC)}` : `${pref} vs ${otro}`;
 
   if (loading) return <div style={{ padding: 40, color: "var(--text-secondary)" }}>{t("loading")}</div>;
   if (error)   return <div style={{ padding: 40, color: "var(--negative)" }}>{error}</div>;
@@ -230,8 +241,8 @@ export default function DashboardPage() {
         return {
           label, formato,
           valores: [v1,
-            ...(compPL ? [v2, v2 !== null ? v1 - v2 : null] : []),
-            ...(comp2PL ? [v3, v3 !== null ? v1 - v3 : null] : [])],
+            ...(compPL ? [v2, v2 !== null ? difVar(v1, v2, anioMain, compScn?.year) : null] : []),
+            ...(comp2PL ? [v3, v3 !== null ? difVar(v1, v3, anioMain, comp2Scn?.year) : null] : [])],
         };
       };
       cuadros.push({
@@ -241,8 +252,8 @@ export default function DashboardPage() {
         columnas: [
           { label: tc("indicator"), ancho: 24, formato: "texto" },
           { label: nMain, ancho: 20, formato: usd },
-          ...(compPL ? [{ label: cLab, ancho: 20, formato: usd }, { label: `Δ vs ${cLab}`, ancho: 18, formato: usd }] : []),
-          ...(comp2PL ? [{ label: c2Lab, ancho: 20, formato: usd }, { label: `Δ vs ${c2Lab}`, ancho: 18, formato: usd }] : []),
+          ...(compPL ? [{ label: cLab, ancho: 20, formato: usd }, { label: etqVar("Δ", cLab, compScn?.year), ancho: 18, formato: usd }] : []),
+          ...(comp2PL ? [{ label: c2Lab, ancho: 20, formato: usd }, { label: etqVar("Δ", c2Lab, comp2Scn?.year), ancho: 18, formato: usd }] : []),
         ],
         filas: [
           kpiFila("Total Revenue", "usd", pl => lineVal(pl, "TOTAL_REVENUES", month, useYtd)),
@@ -262,19 +273,19 @@ export default function DashboardPage() {
         columnas: [
           { label: tc("concept"), ancho: 32, formato: "texto" },
           { label: nMain, ancho: 20, formato: usd },
-          ...(compPL ? [{ label: cLab, ancho: 20, formato: usd }, { label: `Var $ vs ${cLab}`, ancho: 18, formato: usd }, { label: "Var %", ancho: 11, formato: "pct" as const }] : []),
-          ...(comp2PL ? [{ label: c2Lab, ancho: 20, formato: usd }, { label: `Var $ vs ${c2Lab}`, ancho: 18, formato: usd }, { label: "Var %", ancho: 11, formato: "pct" as const }] : []),
+          ...(compPL ? [{ label: cLab, ancho: 20, formato: usd }, { label: etqVar("Var $", cLab, compScn?.year), ancho: 18, formato: usd }, { label: "Var %", ancho: 11, formato: "pct" as const }] : []),
+          ...(comp2PL ? [{ label: c2Lab, ancho: 20, formato: usd }, { label: etqVar("Var $", c2Lab, comp2Scn?.year), ancho: 18, formato: usd }, { label: "Var %", ancho: 11, formato: "pct" as const }] : []),
         ],
         filas: PL_ROWS.map(row => {
           const v1 = lineVal(mainPL, row.code, month, useYtd);
           const v2 = compPL ? lineVal(compPL, row.code, month, useYtd) : null;
           const v3 = comp2PL ? lineVal(comp2PL, row.code, month, useYtd) : null;
-          const d = v2 !== null ? v1 - v2 : null, d2 = v3 !== null ? v1 - v3 : null;
+          const x = v2 !== null ? vr(v1, v2, compScn?.year) : null, x2 = v3 !== null ? vr(v1, v3, comp2Scn?.year) : null;
           return {
             label: row.label, es_total: row.strong,
             valores: [v1,
-              ...(compPL ? [v2, d, d !== null && v2 && Math.abs(v2) > 0.5 ? d / Math.abs(v2) : null] : []),
-              ...(comp2PL ? [v3, d2, d2 !== null && v3 && Math.abs(v3) > 0.5 ? d2 / Math.abs(v3) : null] : [])],
+              ...(compPL ? [v2, x ? x.dif : null, x ? x.pct : null] : []),
+              ...(comp2PL ? [v3, x2 ? x2.dif : null, x2 ? x2.pct : null] : [])],
           };
         }),
       });
@@ -337,9 +348,14 @@ export default function DashboardPage() {
     catch (e) { alert(e instanceof Error ? e.message : t("xls.error")); }
   }
 
+  // Flow Through: el backend ya orienta la variación (años distintos: año
+  // mayor − año menor, regla del owner) y le aplica el signo de impacto
+  // (favorable +). Acá se pinta tal cual; NO voltear otra vez.
+
+
   function KpiCard({ label, main, comps, fmt, goodIfPositive = true }: {
     label: string; main: number | null;
-    comps: { value: number | null; label: string }[];
+    comps: { value: number | null; label: string; anio?: number }[];
     fmt: (n: number) => string; goodIfPositive?: boolean;
   }) {
     return (
@@ -350,7 +366,7 @@ export default function DashboardPage() {
         </div>
         {comps.map((c, i) => {
           if (c.value === null) return null;
-          const delta = main !== null ? main - c.value : null;
+          const delta = main !== null ? difVar(main, c.value, anioMain, c.anio) : null;
           const isGood = delta !== null && (goodIfPositive ? delta >= 0 : delta <= 0);
           const dColor = delta === null || Math.abs(delta) < 0.001 ? "var(--text-secondary)" : (isGood ? "var(--positive)" : "var(--negative)");
           return (
@@ -480,13 +496,13 @@ export default function DashboardPage() {
               <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, fontWeight: 700, color: "var(--text-primary)" }}>{mainScn ? scnLabel(mainScn) : t("main")}</th>
               {compPL && <>
                 <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, fontWeight: 700, color: "var(--text-primary)" }}>{compScn ? scnLabel(compScn) : t("compareWith")}</th>
-                <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, color: "var(--text-secondary)" }}>{tc("variance")} $</th>
-                <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, color: "var(--text-secondary)" }}>{tc("variance")} %</th>
+                <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, color: "var(--text-secondary)" }} title={titVar1}>{tc("variance")} $</th>
+                <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, color: "var(--text-secondary)" }} title={titVar1}>{tc("variance")} %</th>
               </>}
               {comp2PL && <>
                 <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, fontWeight: 700, color: "var(--text-primary)" }}>{comp2Scn ? scnLabel(comp2Scn) : t("compare2")}</th>
-                <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, color: "var(--text-secondary)" }}>{tc("variance")} $</th>
-                <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, color: "var(--text-secondary)" }}>{tc("variance")} %</th>
+                <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, color: "var(--text-secondary)" }} title={titVar2}>{tc("variance")} $</th>
+                <th style={{ textAlign: "right", padding: "5px 8px", fontSize: 11, color: "var(--text-secondary)" }} title={titVar2}>{tc("variance")} %</th>
               </>}
             </tr>
           </thead>
@@ -496,11 +512,13 @@ export default function DashboardPage() {
               const v2 = compPL ? lineVal(compPL, row.code, month, useYtd) : null;
               const v3 = comp2PL ? lineVal(comp2PL, row.code, month, useYtd) : null;
               const isExp = row.code.includes("EXPENSES");
-              const d  = v1 !== null && v2 !== null ? v1 - v2 : null;
-              const p  = d !== null && v2 && Math.abs(v2) > 0.5 ? d / Math.abs(v2) : null;
+              const x  = v1 !== null && v2 !== null ? vr(v1, v2, compScn?.year) : null;
+              const d  = x ? x.dif : null;
+              const p  = x ? x.pct : null;
               const vc = d === null || Math.abs(d) < 0.5 ? "var(--text-secondary)" : ((isExp ? d < 0 : d > 0) ? "var(--positive)" : "var(--negative)");
-              const d2 = v1 !== null && v3 !== null ? v1 - v3 : null;
-              const p2 = d2 !== null && v3 && Math.abs(v3) > 0.5 ? d2 / Math.abs(v3) : null;
+              const x2 = v1 !== null && v3 !== null ? vr(v1, v3, comp2Scn?.year) : null;
+              const d2 = x2 ? x2.dif : null;
+              const p2 = x2 ? x2.pct : null;
               const vc2 = d2 === null || Math.abs(d2) < 0.5 ? "var(--text-secondary)" : ((isExp ? d2 < 0 : d2 > 0) ? "var(--positive)" : "var(--negative)");
               return (
                 <tr key={row.code} style={{ borderTop: row.strong ? "1px solid var(--border-medium)" : undefined, background: row.strong ? "rgba(255,255,255,0.02)" : undefined }}>
@@ -541,7 +559,8 @@ export default function DashboardPage() {
                 {flow.comparison_ids.map(cid => {
                   const cs = scenarios.find(s => s.id === cid);
                   return (
-                    <th key={cid} style={{ textAlign: "center", padding: "6px 16px", fontSize: 11, fontWeight: 700, color: "var(--text-primary)" }}>
+                    <th key={cid} style={{ textAlign: "center", padding: "6px 16px", fontSize: 11, fontWeight: 700, color: "var(--text-primary)" }}
+                      title={cs ? rotuloVarianza(nMainLab, anioMain, scnLabel(cs), cs.year) : undefined}>
                       {t("versus", { escenario: cs ? scnLabel(cs) : "—" })}<div style={{ fontSize: 10, fontWeight: 400, color: "var(--text-secondary)" }}>{t("varianceUsd")}</div>
                     </th>
                   );

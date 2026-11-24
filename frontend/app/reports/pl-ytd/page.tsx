@@ -10,6 +10,7 @@ import {
 } from "@/lib/api";
 import { useEscenarioDe } from "@/lib/escenarioPreferido";
 import IrA from "@/components/IrA";
+import { varianza, rotuloVarianza } from "@/lib/varianza";
 
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 const TYPE_LABEL: Record<string,string> = { ACTUAL:"Actual", BUDGET:"Budget", FORECAST:"Forecast" };
@@ -70,6 +71,13 @@ export default function PLYtdReportPage() {
   const bCol = budgetId ? cmp?.versions[1]?.ytd : undefined;
   const aLabel = cmp?.versions[0]?.label ?? "Actual";
   const bLabel = budgetId ? (cmp?.versions[1]?.label ?? "Budget") : "";
+  // Var: años distintos → año mayor − año menor, % sobre el año menor (regla
+  // del owner). Mismo año → A − B, como siempre.
+  const anioA = scenarios.find(s => s.id === actualId)?.year;
+  const anioB = budgetId ? scenarios.find(s => s.id === budgetId)?.year : undefined;
+  const vr = (av: number, bv: number) => varianza({ valor: av, anio: anioA }, { valor: bv, anio: anioB }, 0);
+  const titVar = bLabel ? rotuloVarianza(aLabel, anioA, bLabel, anioB) : undefined;
+  const difAnios = anioA != null && anioB != null && anioA !== anioB;
   const aRev = lineAmt(aCol, "TOTAL_REVENUES");
   const bRev = lineAmt(bCol, "TOTAL_REVENUES");
 
@@ -99,7 +107,8 @@ export default function PLYtdReportPage() {
       ...(bCol ? [
         { label: `${bLabel} $`, formato: usd }, { label: "% Rev", ancho: 10, formato: pc },
         { label: "PAR", formato: u2 }, { label: "POR", formato: u2 },
-        { label: "Var $", formato: usd }, { label: "Var %", ancho: 10, formato: pc },
+        { label: difAnios ? `Var $ (${titVar})` : "Var $", formato: usd },
+        { label: difAnios ? `Var % (${titVar})` : "Var %", ancho: 10, formato: pc },
       ] : []),
     ];
     const nulls = (n: number) => new Array(n).fill(null) as (number|null)[];
@@ -118,11 +127,12 @@ export default function PLYtdReportPage() {
         const b = bCol?.lines.find(l => l.line_code === ln.line_code);
         const bv = b?.amount_usd ?? 0;
         const isTotal = /^(TOTAL_|GOP|EBITDA|EBT|NET_PROFIT)/.test(ln.line_code);
+        const x = vr(av, bv);
         return {
           label: ln.line_name, nivel: isTotal ? 0 : 1, es_total: isTotal,
           valores: [av, aRev ? av / aRev : null, ln.par ?? null, ln.por ?? null,
             ...(bCol ? [bv, bRev ? bv / bRev : null, b?.par ?? null, b?.por ?? null,
-              av - bv, bv ? (av - bv) / Math.abs(bv) : null] : [])],
+              x.dif, x.pct] : [])],
         };
       }),
     ];
@@ -133,7 +143,7 @@ export default function PLYtdReportPage() {
         hoja: "P&L YTD", columnas, filas,
       }]);
     } catch (e) { setError(e instanceof Error ? e.message : t("excelFallo")); }
-  }, [aCol, bCol, rows, statRows, aLabel, bLabel, aRev, bRev, month, t]);
+  }, [aCol, bCol, rows, statRows, aLabel, bLabel, aRev, bRev, month, t, anioA, anioB]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const th: React.CSSProperties = { textAlign: "right", padding: "5px 8px", fontSize: 11, fontWeight: 600 };
   const td: React.CSSProperties = { textAlign: "right", padding: "4px 8px", fontSize: 12, fontFamily: "var(--font-mono)" };
@@ -185,7 +195,7 @@ export default function PLYtdReportPage() {
                   <th style={{ textAlign: "left", padding: "5px 8px", fontSize: 11, minWidth: 220 }}>YTD {MONTHS[month-1]} 2026</th>
                   <th style={{ ...th, color: "var(--positive, #1A7F4B)", borderLeft: "2px solid var(--border-medium)" }} colSpan={4}>{aLabel}</th>
                   {bCol && <th style={{ ...th }} colSpan={4}>{bLabel}</th>}
-                  {bCol && <th style={{ ...th }} colSpan={2}>{tc("variance")}</th>}
+                  {bCol && <th style={{ ...th }} colSpan={2} title={titVar}>{tc("variance")}</th>}
                 </tr>
                 <tr style={{ borderBottom: "1px solid var(--border-medium)", color: "var(--text-secondary)" }}>
                   <th />
@@ -207,7 +217,8 @@ export default function PLYtdReportPage() {
                 {rows.map((ln) => {
                   const isTotal = /^(TOTAL_|GOP|EBITDA|EBT|NET_PROFIT)/.test(ln.line_code);
                   const b = bCol?.lines.find(l => l.line_code === ln.line_code);
-                  const av = ln.amount_usd, bv = b?.amount_usd ?? 0, dv = av - bv;
+                  const av = ln.amount_usd, bv = b?.amount_usd ?? 0;
+                  const x = vr(av, bv), dv = x.dif;
                   const rowSty: React.CSSProperties = isTotal ? { borderTop: "1px solid var(--border-medium)", fontWeight: 700 } : {};
                   return (
                     <tr key={ln.line_code} style={rowSty}>
@@ -222,7 +233,7 @@ export default function PLYtdReportPage() {
                         <td style={td}>{fmt2(b?.par ?? 0)}</td>
                         <td style={td}>{fmt2(b?.por ?? 0)}</td>
                         <td style={{ ...td, color: dv<0?"var(--negative, #C0392B)":"var(--positive, #1A7F4B)" }}>{fmtUSD(dv)}</td>
-                        <td style={{ ...td, color: dv<0?"var(--negative, #C0392B)":"var(--positive, #1A7F4B)" }}>{bv?fmtPct(dv/Math.abs(bv)):"-"}</td>
+                        <td style={{ ...td, color: dv<0?"var(--negative, #C0392B)":"var(--positive, #1A7F4B)" }}>{x.pct !== null ? fmtPct(x.pct) : "-"}</td>
                       </>}
                     </tr>
                   );

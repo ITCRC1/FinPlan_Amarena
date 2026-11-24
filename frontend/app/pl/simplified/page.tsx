@@ -8,6 +8,7 @@ import { HOTEL_ID } from "@/lib/hotel";
 import { useHotel } from "@/lib/useHotel";
 import IrA from "@/components/IrA";
 import NivelDeDetalle from "@/components/NivelDeDetalle";
+import { varianza, rotuloVarianza } from "@/lib/varianza";
 
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 const TYPE_LABEL: Record<string,string> = { ACTUAL:"Actual", BUDGET:"Budget", FORECAST:"Forecast" };
@@ -212,6 +213,12 @@ export default function SimplifiedPLPage() {
   const useYtd = ytd && month > 0;
   const scn1 = scenarios.find(s => s.id === col1Id);
   const scn2 = scenarios.find(s => s.id === col2Id);
+  // Años distintos → año mayor − año menor, % sobre el año menor (regla del
+  // owner). Mismo año → Col 1 − Col 2, como siempre.
+  const anio1 = scn1?.year, anio2 = scn2?.year;
+  const vr = (v1: number, v2: number) => varianza({ valor: v1, anio: anio1 }, { valor: v2, anio: anio2 }, 0.5);
+  const titVar = scn1 && scn2 ? rotuloVarianza(scnLabel(scn1), anio1, scnLabel(scn2), anio2) : undefined;
+  const difAnios = anio1 != null && anio2 != null && anio1 !== anio2;
 
   const exportExcel = useCallback(async () => {
     if (!pl1) return;
@@ -223,8 +230,8 @@ export default function SimplifiedPLPage() {
       { label: scn1 ? scnLabel(scn1) : "Col 1", formato: usd },
       ...(hayDos ? [
         { label: scn2 ? scnLabel(scn2) : "Col 2", formato: usd },
-        { label: "Var $", formato: usd },
-        { label: "Var %", ancho: 10, formato: "pct" as FormatoCol },
+        { label: difAnios && titVar ? `Var $ (${titVar})` : "Var $", formato: usd },
+        { label: difAnios && titVar ? `Var % (${titVar})` : "Var %", ancho: 10, formato: "pct" as FormatoCol },
       ] : []),
     ];
     const vacia = new Array(columnas.length - 1).fill(null) as (number|null)[];
@@ -233,8 +240,9 @@ export default function SimplifiedPLPage() {
     for (const kpi of KPI_SECTION) {
       const v1 = getKpiVal(pl1, kpi.code, month, useYtd);
       const v2 = pl2 ? getKpiVal(pl2, kpi.code, month, useYtd) : null;
-      const d  = v2 === null ? null : v1 - v2;
-      const p  = d !== null && v2 !== null && Math.abs(v2) > 0.5 ? d / Math.abs(v2) : null;
+      const x  = v2 === null ? null : vr(v1, v2);
+      const d  = x ? x.dif : null;
+      const p  = x ? x.pct : null;
       filas.push({
         label: kpi.label, nivel: 1,
         // La ocupación es una fracción: sin esto sale como "1" en vez de "65%".
@@ -247,8 +255,9 @@ export default function SimplifiedPLPage() {
       for (const row of sec.rows) {
         const v1 = getDisplayVal(pl1, row.code, month, useYtd);
         const v2 = pl2 ? getDisplayVal(pl2, row.code, month, useYtd) : null;
-        const d  = v2 === null ? null : v1 - v2;
-        const p  = d !== null && v2 !== null && Math.abs(v2) > 0.5 ? d / Math.abs(v2) : null;
+        const x  = v2 === null ? null : vr(v1, v2);
+        const d  = x ? x.dif : null;
+        const p  = x ? x.pct : null;
         const esMargen = row.code.includes("MARGIN");
         filas.push({
           label: row.label, nivel: row.indent ? 1 : 0, es_total: !!row.isTotal,
@@ -269,7 +278,7 @@ export default function SimplifiedPLPage() {
       // descarga fallida basta con avisar sin perder el reporte.
       alert(e instanceof Error ? e.message : t("excelFallo"));
     }
-  }, [pl1, pl2, scn1, scn2, month, useYtd, hotel, t]);
+  }, [pl1, pl2, scn1, scn2, month, useYtd, hotel, t]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // El error se mira ANTES que el "cargando": si el P&L falla, `pl1` se queda
   // en nulo y la condicion de abajo taparia el mensaje con un cartel eterno.
@@ -297,8 +306,7 @@ export default function SimplifiedPLPage() {
     if (!pl1 || !pl2) return <><td /><td /></>;
     const v1 = isKpi ? getDisplayVal(pl1, code, month, useYtd) : lineVal(pl1, code, month, useYtd);
     const v2 = isKpi ? getDisplayVal(pl2, code, month, useYtd) : lineVal(pl2, code, month, useYtd);
-    const d  = v1 - v2;
-    const p  = Math.abs(v2) > 0.5 ? d / Math.abs(v2) : null;
+    const { dif: d, pct: p } = vr(v1, v2);
     const isMargin = code.includes("MARGIN");
     const isExpenseCode = code.includes("EXPENSES") || code.includes("TAXES") || code.includes("EXPENSE");
     const isGood = isExpenseCode ? d < 0 : d > 0;
@@ -404,8 +412,8 @@ export default function SimplifiedPLPage() {
               <th style={{ textAlign: "right", padding: "6px 10px", fontSize: 12, fontWeight: 700, color: "var(--text-primary)" }}>{scn1 ? scnLabel(scn1) : "—"}</th>
               {hasTwoCols && <>
                 <th style={{ textAlign: "right", padding: "6px 10px", fontSize: 12, fontWeight: 700, color: "var(--text-primary)" }}>{scn2 ? scnLabel(scn2) : "—"}</th>
-                <th style={{ textAlign: "right", padding: "6px 10px", fontSize: 11, color: "var(--text-secondary)" }}>Var $</th>
-                <th style={{ textAlign: "right", padding: "6px 8px",  fontSize: 11, color: "var(--text-secondary)" }}>Var %</th>
+                <th style={{ textAlign: "right", padding: "6px 10px", fontSize: 11, color: "var(--text-secondary)" }} title={titVar}>Var $</th>
+                <th style={{ textAlign: "right", padding: "6px 8px",  fontSize: 11, color: "var(--text-secondary)" }} title={titVar}>Var %</th>
               </>}
             </tr>
           </thead>
@@ -419,8 +427,9 @@ export default function SimplifiedPLPage() {
             {KPI_SECTION.map(kpi => {
               const v1 = pl1 ? getKpiVal(pl1, kpi.code, month, useYtd) : null;
               const v2 = pl2 ? getKpiVal(pl2, kpi.code, month, useYtd) : null;
-              const d  = v1 !== null && v2 !== null ? v1 - v2 : null;
-              const p  = d !== null && v2 && Math.abs(v2) > 0.5 ? d / Math.abs(v2) : null;
+              const x  = v1 !== null && v2 !== null ? vr(v1, v2) : null;
+              const d  = x ? x.dif : null;
+              const p  = x ? x.pct : null;
               const isPct = kpi.code === "occ";
               const isAmt = kpi.code === "adr" || kpi.code === "revpar";
               const fmt = (v: number) => isPct ? fmtPct(v) : isAmt ? "$" + Math.round(v).toLocaleString() : Math.round(v).toLocaleString();

@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { bajarCuadros, type FilaCuadro } from "@/lib/exportCuadro";
 import { useEscenarioDe } from "@/lib/escenarioPreferido";
+import { difPuntos, rotuloVarianza } from "@/lib/varianza";
 import IrA from "@/components/IrA";
 
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
@@ -201,14 +202,19 @@ export default function ChannelMixPage() {
     return [...m.entries()].sort((a, b) => (a[0] ? 0 : 1) - (b[0] ? 0 : 1));
   }, [codigos]);
 
+  /** Años de los dos selectores: si difieren, la variación en puntos es año
+   *  mayor − año menor (regla del owner, 2026-11-24). */
+  const anioA = scenarios.find(s => s.id === actId)?.year ?? null;
+  const anioB = scenarios.find(s => s.id === budId)?.year ?? null;
+  const rotuloVar = rotuloVarianza("Actual", anioA, "Budget", anioB);
   const rows = useMemo(() => {
     if (!act) return [];
     return act.channels.map(c => {
       const bc = bud?.channels.find(x => x.channel === c.channel);
       const aPct = c.pct, bPct = bc?.pct ?? 0;
-      return { channel: c.channel, aPct, bPct, varpp: (aPct - bPct) * 100 };
+      return { channel: c.channel, aPct, bPct, varpp: difPuntos(aPct, bPct, anioA, anioB) * 100 };
     });
-  }, [act, bud]);
+  }, [act, bud, anioA, anioB]);
   const chart = rows.map(r => ({ channel: r.channel, Actual: +(r.aPct*100).toFixed(2), Budget: +(r.bPct*100).toFixed(2) }));
 
   async function openEditor() {
@@ -277,7 +283,8 @@ export default function ChannelMixPage() {
           { label: "Channel", ancho: 30, formato: "texto" },
           { label: `Actual YTD ${MONTHS[ytd - 1]}`, ancho: 18, formato: "pct" },
           { label: "Budget", ancho: 14, formato: "pct" },
-          { label: "Variance (pp)", ancho: 15, formato: "pct" },
+          { label: anioA != null && anioB != null && anioA !== anioB
+              ? `Variance (pp) ${rotuloVar}` : "Variance (pp)", ancho: 15, formato: "pct" },
         ],
         filas,
       }]);
@@ -461,7 +468,7 @@ export default function ChannelMixPage() {
                 <th style={{ ...th, textAlign: "left" }}>Channel</th>
                 <th style={{ ...th, textAlign: "right" }}>Actual YTD {MONTHS[ytd-1]}</th>
                 <th style={{ ...th, textAlign: "right" }}>Budget</th>
-                <th style={{ ...th, textAlign: "right" }}>Variance</th>
+                <th style={{ ...th, textAlign: "right" }} title={rotuloVar}>Variance</th>
               </tr>
             </thead>
             <tbody>

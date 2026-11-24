@@ -39,6 +39,8 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt, RGBColor
 
+from app.varianza import dif_var
+
 DOCX = ("application/vnd.openxmlformats-officedocument"
         ".wordprocessingml.document")
 
@@ -145,6 +147,11 @@ def build_resumen_anual(d: dict, propiedad: str = "Amarena") -> bytes:
     ka, kb = d["kpis"]["base"], d["kpis"]["comp"]
     meses = d["meses"]
 
+    def _dk(clave: str) -> float:
+        """La variación de un KPI: comparado − base, como siempre; con años
+        distintos, año mayor − año menor (owner, 2026-11-24)."""
+        return dif_var(kb[clave], ka[clave], b["anio"], a["anio"])
+
     doc = Document()
     est = doc.styles["Normal"]
     est.font.name = FUENTE
@@ -185,19 +192,19 @@ def build_resumen_anual(d: dict, propiedad: str = "Amarena") -> bytes:
     _tabla(doc, ["Indicador", str(a["anio"]), str(b["anio"]), "Variación"], [
         ["Noches disponibles", "{:,.0f}".format(ka["disponibles"]),
          "{:,.0f}".format(kb["disponibles"]),
-         "{:+,.0f}".format(kb["disponibles"] - ka["disponibles"])],
+         "{:+,.0f}".format(_dk("disponibles"))],
         ["Noches ocupadas", "{:,.0f}".format(ka["ocupadas"]),
          "{:,.0f}".format(kb["ocupadas"]),
-         "{:+,.0f}".format(kb["ocupadas"] - ka["ocupadas"])],
+         "{:+,.0f}".format(_dk("ocupadas"))],
         ["Pax", "{:,.0f}".format(ka["pax"]), "{:,.0f}".format(kb["pax"]),
-         "{:+,.0f}".format(kb["pax"] - ka["pax"])],
+         "{:+,.0f}".format(_dk("pax"))],
         ["Ocupación", "{:.1f}%".format(100 * ka["ocupacion"]),
          "{:.1f}%".format(100 * kb["ocupacion"]),
-         "{:+.1f} pp".format(100 * (kb["ocupacion"] - ka["ocupacion"]))],
+         "{:+.1f} pp".format(100 * _dk("ocupacion"))],
         ["ADR", "${:,.2f}".format(ka["adr"]), "${:,.2f}".format(kb["adr"]),
-         _dm(kb["adr"] - ka["adr"])],
+         _dm(_dk("adr"))],
         ["RevPAR", "${:,.2f}".format(ka["revpar"]), "${:,.2f}".format(kb["revpar"]),
-         _dm(kb["revpar"] - ka["revpar"])],
+         _dm(_dk("revpar"))],
     ])
     _h(doc, "2.2  La cascada, de ingreso a utilidad", nivel=2)
     _cuadro(doc, d["resultado"], a["anio"], b["anio"])

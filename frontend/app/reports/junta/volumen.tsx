@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { rtLabel, type PLMonthly, type RevenueByRoomType, type RoomTypeRow } from "@/lib/api";
 import type { Version } from "./versiones";
-import { relativo } from "./bloques";
+import { relativo, rotuloDelta } from "./bloques";
+import { invierte } from "@/lib/varianza";
 
 /**
  * Sub-vistas de Volumen: el año, el trimestre y el tipo de habitación.
@@ -40,9 +41,14 @@ function chip(activo: boolean): React.CSSProperties {
   };
 }
 
-function Delta({ a, b, fmt, puntos }: { a: number; b: number; fmt: (v: number) => string; puntos?: boolean }) {
-  const d = a - b;
-  const rel = puntos ? null : relativo(a, b);
+function Delta({ a, b, fmt, puntos, anioA, anioB }: {
+  a: number; b: number; fmt: (v: number) => string; puntos?: boolean;
+  anioA?: number | null; anioB?: number | null;
+}) {
+  // Años distintos → año mayor − año menor, % sobre el año menor (regla del owner).
+  const inv = invierte(anioA, anioB);
+  const d = inv ? b - a : a - b;
+  const rel = puntos ? null : (inv ? relativo(b, a) : relativo(a, b));
   const color = Math.abs(d) < 0.005 ? "var(--text-disabled)" : d > 0 ? "var(--positive, #1A7F4B)" : "var(--negative)";
   return (
     <td className="mono" style={{ ...td, color }}>
@@ -105,7 +111,7 @@ export function VolumenPorTrimestre({ vs, mensuales }: {
           {vs.slice(1).map(v => (
             <>
               <th key={v.id} style={th}>{v.label}</th>
-              <th key={`${v.id}-d`} style={{ ...th, color: GOLD }}>Δ vs {vs[0]?.label}</th>
+              <th key={`${v.id}-d`} style={{ ...th, color: GOLD }}>{rotuloDelta(vs[0], v)}</th>
             </>
           ))}
         </tr></thead>
@@ -126,7 +132,7 @@ export function VolumenPorTrimestre({ vs, mensuales }: {
                   return (
                     <>
                       <td key={v.id} className="mono" style={sub}>{fmt(b)}</td>
-                      <Delta key={`${v.id}-d`} a={a} b={b} fmt={fmt} puntos={esPct} />
+                      <Delta key={`${v.id}-d`} a={a} b={b} fmt={fmt} puntos={esPct} anioA={principal.anio} anioB={v.anio} />
                     </>
                   );
                 })}
@@ -234,7 +240,7 @@ export function VolumenPorTipo({ datos, vs }: {
           {vs.slice(1).map(v => (
             <>
               <th key={v.id} style={th}>{v.label}</th>
-              <th key={`${v.id}-d`} style={{ ...th, color: GOLD }}>Δ vs {vs[0]?.label}</th>
+              <th key={`${v.id}-d`} style={{ ...th, color: GOLD }}>{rotuloDelta(vs[0], v)}</th>
             </>
           ))}
         </tr></thead>
@@ -253,7 +259,7 @@ export function VolumenPorTipo({ datos, vs }: {
                   return (
                     <>
                       <td key={v.id} className="mono" style={sub}>{fmt(b)}</td>
-                      <Delta key={`${v.id}-d`} a={a} b={b} fmt={fmt} puntos={esPct} />
+                      <Delta key={`${v.id}-d`} a={a} b={b} fmt={fmt} puntos={esPct} anioA={principal.anio} anioB={v.anio} />
                     </>
                   );
                 })}
@@ -269,7 +275,7 @@ export function VolumenPorTipo({ datos, vs }: {
               return (
                 <>
                   <td key={v.id} className="mono" style={{ ...sub, fontWeight: 800 }}>{fmt(total(d))}</td>
-                  <Delta key={`${v.id}-d`} a={total(base)} b={total(d)} fmt={fmt} puntos={esPct} />
+                  <Delta key={`${v.id}-d`} a={total(base)} b={total(d)} fmt={fmt} puntos={esPct} anioA={principal.anio} anioB={v.anio} />
                 </>
               );
             })}

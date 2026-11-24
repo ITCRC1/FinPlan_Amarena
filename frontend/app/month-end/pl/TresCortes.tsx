@@ -35,7 +35,7 @@ import { bajarCuadros, type Cuadro } from "@/lib/exportCuadro";
 import {
   AMBITOS, ANCHO_DATO, ANCHO_ROTULO,
   celdasDe, cortesDe, cuadroTresCortes, esDelClub, estadisticasDeLosCortes, KPIS,
-  parDe as parDeLib, PIE_ESTADISTICO, suma, usd, valorDe, vistaDe,
+  parDe as parDeLib, parOrientado, PIE_ESTADISTICO, suma, usd, valorDe, vistaDe,
   type Corte,
 } from "@/lib/tresCortes";
 
@@ -287,7 +287,15 @@ export default function TresCortes({ escenarios, ranuras, mes, compacto = true }
                   )),
                   ...(par ? [
                     <th key={`${c.clave}-var`} style={{ ...TH, fontStyle: "italic" }}>
-                      Var vs {etiqueta(versiones[par[1]].scenario_id)}
+                      {(() => {
+                        // Años distintos → la columna resta año mayor − año
+                        // menor (regla del owner, 2026-11-24) y lo dice.
+                        const po = parOrientado(par, versiones, escenarios);
+                        return po[0] === par[0]
+                          ? `Var vs ${etiqueta(versiones[par[1]].scenario_id)}`
+                          : `Var ${etiqueta(versiones[po[0]].scenario_id)} − `
+                            + `${etiqueta(versiones[po[1]].scenario_id)}`;
+                      })()}
                     </th>] : []),
                 ];
               })}

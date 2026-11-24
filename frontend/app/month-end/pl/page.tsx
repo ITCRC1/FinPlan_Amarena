@@ -35,6 +35,7 @@ import {
   type Scenario, type PLCompareVersion, type PLColumn, type GastoEscenario,
 } from "@/lib/api";
 import { HOTEL_ID } from "@/lib/hotel";
+import { invierte, varianza, rotuloVarianza } from "@/lib/varianza";
 import { elegir, limpiarSiEsDeOtraGeneracion } from "@/lib/escenarioPreferido";
 import { bajarCuadros, bajarCierreWord, type Cuadro, type FilaCuadro,
          type ColumnaCuadro } from "@/lib/exportCuadro";
@@ -966,12 +967,42 @@ export default function MonthEndPLPage() {
 
   const sinDatoVar = !ranuras[varA] || !ranuras[varB] || vacia(cols[varA]) || vacia(cols[varB]);
 
+  /** El año de cada ranura comparada: la variación depende de él.
+   *
+   *  Owner, 2026-11-24: *«La variación es el año superior menos el año
+   *  inferior.»* Con A = Forecast 2026 y B = Budget 2027 el cuadro restaba
+   *  A − B y el Rooms Revenue salía negativo. Con años distintos se resta año
+   *  mayor − año menor y el % va sobre |año menor|; con el mismo año, A − B
+   *  como siempre. La regla vive en `lib/varianza.ts`: acá solo se le pasan
+   *  los años. Las columnas no se mueven. */
+  const anioDe = (idx: number) => escenarios.find(s => s.id === ranuras[idx])?.year ?? null;
+  const anioA = anioDe(varA), anioB = anioDe(varB);
+  /** Var $ y Var % entre A y B ya orientadas. `p` es null si la base es 0. */
+  const varAB = (a: number, b: number) => {
+    const v = varianza({ valor: a, anio: anioA }, { valor: b, anio: anioB }, 0);
+    return { d: v.dif, p: v.pct };
+  };
+  /** Lo mismo, con lados que pueden faltar (`null` → sin variación). */
+  const varABn = (a: number | null, b: number | null) =>
+    a === null || b === null ? { d: null, p: null } : varAB(a, b);
+  /** «cuál menos cuál», para el tooltip de las columnas de variación. */
+  const rotuloVarAB = rotuloVarianza(etiqueta(ranuras[varA]), anioA, etiqueta(ranuras[varB]), anioB);
+  /** En el Excel la columna lo dice cuando los años difieren. */
+  const rotuloXlVar = anioA != null && anioB != null && anioA !== anioB
+    ? `Var $ (${rotuloVarAB})` : "Var $";
+  /** Las dos columnas que resta la FÓRMULA de la variación en el Excel, en el
+   *  mismo orden que la pantalla: con años distintos, año mayor − año menor
+   *  (si A es el año menor, `=B-A`). Si no, la celda diría otra cosa. */
+  const restaAB = (cA: number, cB: number): [number, number] =>
+    invierte(anioA, anioB) ? [cB, cA] : [cA, cB];
+
   function variacion(code: string, esGasto?: boolean) {
     if (sinDatoVar) return { d: 0, p: 0, bueno: false, sinDato: true };
     const a = valor(cols[varA], code);
     const b = valor(cols[varB], code);
-    const d = a - b;
-    const p = b !== 0 ? d / Math.abs(b) : 0;
+    const vr = varAB(a, b);
+    const d = vr.d;
+    const p = vr.p ?? 0;
     // En gasto, gastar de más es malo aunque el número sea positivo.
     return { d, p, bueno: esGasto ? d < 0 : d > 0, sinDato: false };
   }
@@ -1205,9 +1236,9 @@ export default function MonthEndPLPage() {
     // ⚠️ Vale igual en las filas de gasto. «Menos es favorable» acá es sólo
     // cómo se LEE el número: `d` se calcula `a - b` en todas las filas y en
     // todas las sub-filas, sin invertir el signo en ningún lado.
-    { label: "Var $", ancho: 15, formato: "usd2" as const,
+    { label: rotuloXlVar, ancho: 15, formato: "usd2" as const,
       ...(cA !== null && cB !== null
-        ? { resta: [cA + bi * ancho, cB + bi * ancho] as [number, number] }
+        ? { resta: restaAB(cA + bi * ancho, cB + bi * ancho) }
         : {}) },
     // ⚠️ `Var %` NO lleva `resta`: es `d / |b|`, un cociente, y el contrato
     // sólo sabe restar. Con `resta` saldría la diferencia en dólares dentro de
@@ -1250,8 +1281,7 @@ export default function MonthEndPLPage() {
       ...bloques.flatMap(bl => {
         const a = dato(vA, gA, f.code, bl.h);
         const b = dato(vB, gB, f.code, bl.h);
-        const d = a === null || b === null ? null : a - b;
-        const p = d === null || !b ? null : d / Math.abs(b);
+        const { d, p } = varABn(a, b);
         const deRanura = (u: { id: string }) => dato(
           datos.find(x => x.scenario_id === u.id),
           gastos.find(x => x.scenario_id === u.id), f.code, bl.h);
@@ -1273,8 +1303,7 @@ export default function MonthEndPLPage() {
       ...bloques.flatMap(bl => {
         const a = sub.valor(gA, bl.h);
         const b = sub.valor(gB, bl.h);
-        const d = a - b;
-        const p = !b ? null : d / Math.abs(b);
+        const { d, p } = varAB(a, b);
         const deRanura = (u: { id: string }) =>
           sub.valor(gastos.find(x => x.scenario_id === u.id), bl.h);
         return [...usadas.slice(0, trasVariacion).map(deRanura), d, p,
@@ -1350,8 +1379,7 @@ export default function MonthEndPLPage() {
   const parSummary = (f: typeof SUMMARY[number], h: "month" | "ytd") => {
     const a = datoSummary(vASum, idASum, f.code, h);
     const b = datoSummary(vBSum, idBSum, f.code, h);
-    const d = a === null || b === null ? null : a - b;
-    const p = d === null || !b ? null : d / Math.abs(b);
+    const { d, p } = varABn(a, b);
     // En gasto, gastar de mas es malo aunque el numero sea positivo. Acá
     // todas las filas son ingreso, resultado o volumen: más es mejor.
     const bueno = d !== null && (f.gasto ? d < 0 : d > 0);
@@ -1373,11 +1401,12 @@ export default function MonthEndPLPage() {
         return [
     { label: `${etiqueta(idA)} · ${bl.titulo}`, ancho: 18, formato: "usd2" as const },
     { label: `${etiqueta(idB)} · ${bl.titulo}`, ancho: 18, formato: "usd2" as const },
-    // ⚠️ `parSummary` hace `d = a - b` sobre estas DOS celdas, así que la
+    // ⚠️ `parSummary` resta estas DOS celdas (`varABn`: con años distintos,
+    // año mayor − año menor, y `restaAB` voltea la fórmula igual), así que la
     // variación baja como FÓRMULA y se mueve si alguien corrige un actual en la
     // reunión (owner, 2026-09-30).
-    { label: "Var $", ancho: 15, formato: "usd2" as const,
-      resta: [base, base + 1] as [number, number] },
+    { label: rotuloXlVar, ancho: 15, formato: "usd2" as const,
+      resta: restaAB(base, base + 1) },
     { label: "Var %", ancho: 11, formato: "pct" as const },
         ];
       }),
@@ -1433,7 +1462,7 @@ export default function MonthEndPLPage() {
       // ven: `valor(cols[varA]) - valor(cols[varB])`.
       { label: t("variacionD"), ancho: 16, formato: "usd2" as const,
         ...(cA !== null && cB !== null
-          ? { resta: [cA, cB] as [number, number] } : {}) },
+          ? { resta: restaAB(cA, cB) } : {}) },
       { label: t("variacionP"), ancho: 12, formato: "pct" as const },
       ...usadas.slice(trasVariacion).map(u => ({ label: etiqueta(u.id), ancho: 17, formato: "usd2" as const })),
     ];
@@ -1474,12 +1503,11 @@ export default function MonthEndPLPage() {
       }),
       { label: "", valores: enOrden(() => null, null, null) },
       ...CLASES.map(c => {
-        const b = gastoClase(varB, c.key);
-        const d = sinDatoVar ? null : gastoClase(varA, c.key) - b;
+        const vr = varAB(gastoClase(varA, c.key), gastoClase(varB, c.key));
         return {
           label: c.label,
-          valores: enOrden(j => gastoClase(j, c.key), d,
-                           d === null || b === 0 ? null : d / Math.abs(b)),
+          valores: enOrden(j => gastoClase(j, c.key), sinDatoVar ? null : vr.d,
+                           sinDatoVar ? null : vr.p),
         };
       }),
       {
@@ -1550,7 +1578,7 @@ export default function MonthEndPLPage() {
       return v.sinDato ? null : v.d;
     };
     const filaClase = (k: typeof CLASES[number]["key"]) =>
-      sinDatoVar ? null : gastoClase(varA, k) - gastoClase(varB, k);
+      sinDatoVar ? null : varAB(gastoClase(varA, k), gastoClase(varB, k)).d;
     const conceptos: [string, number | null, boolean][] = [
       ["Revenue", filaPL("TOTAL_REVENUES", false), false],
       ["Payroll and Benefits", filaClase("payroll"), false],
@@ -1589,7 +1617,7 @@ export default function MonthEndPLPage() {
       // todas las claves de esas MISMAS dos columnas.
       { label: t("variacionD"), ancho: 16, formato: "usd2" as const,
         ...(cA !== null && cB !== null
-          ? { resta: [cA, cB] as [number, number] } : {}) },
+          ? { resta: restaAB(cA, cB) } : {}) },
       { label: t("variacionP"), ancho: 12, formato: "pct" as const },
     ];
     const orden = claves
@@ -1598,13 +1626,12 @@ export default function MonthEndPLPage() {
     const linea = (k: string | null) => {
       const val = (i: number) => k === null
         ? claves.reduce((s2, c) => s2 + v(i, c), 0) : v(i, k);
-      const a = val(varA), b = val(varB);
-      const d = sinDatoVar ? null : a - b;
+      const vr = varAB(val(varA), val(varB));
       return {
         label: k === null ? "TOTAL" : (deptos[k] ? `${k} · ${deptos[k]}` : k),
         es_total: k === null,
-        valores: [...usadas.map(u => val(u.i)), d,
-                  d === null || b === 0 ? null : d / Math.abs(b)],
+        valores: [...usadas.map(u => val(u.i)), sinDatoVar ? null : vr.d,
+                  sinDatoVar ? null : vr.p],
       };
     };
     const filas: FilaCuadro[] = [...orden.map(k => linea(k)), linea(null)];
@@ -3055,8 +3082,10 @@ export default function MonthEndPLPage() {
           const es = f.pctDe !== undefined;
           const a = es ? pctCosto(eA, f.pctDe!, h) : suma(eA, f.campo as keyof FbMes, h);
           const b = es ? pctCosto(eB, f.pctDe!, h) : suma(eB, f.campo as keyof FbMes, h);
-          const d = a === null || b === null ? null : a - b;
-          const p = d === null || !b || es ? null : d / Math.abs(b);
+          // Los % de costo restan en PUNTOS; misma regla de años.
+          const vr = varABn(a, b);
+          const d = vr.d;
+          const p = es ? null : vr.p;
           // En costo, gastar de más es malo aunque el número sea positivo.
           const esCosto = es || String(f.campo ?? "").startsWith("cos_");
           const bueno = d !== null && (esCosto ? d < 0 : d > 0);
@@ -3082,8 +3111,8 @@ export default function MonthEndPLPage() {
               //
               // ⚠️ `Var %` NO lleva fórmula: es `d / |b|`, un cociente con
               // valor absoluto abajo, y el contrato sólo sabe restar columnas.
-              { label: "Var $", ancho: 15, formato: "usd2" as const,
-                resta: [base, base + 1] as [number, number] },
+              { label: rotuloXlVar, ancho: 15, formato: "usd2" as const,
+                resta: restaAB(base, base + 1) },
               { label: "Var %", ancho: 10, formato: "pct" as const },
               ];
             }),
@@ -3148,7 +3177,7 @@ export default function MonthEndPLPage() {
                     <Fragment key={bl.h}>
                       <th style={{ ...TH2, borderLeft: BL }}>{etiqueta(idA)}</th>
                       <th style={TH2}>{etiqueta(idB)}</th>
-                      <th style={{ ...TH2, color: "var(--brand)" }}>Var $</th>
+                      <th style={{ ...TH2, color: "var(--brand)" }} title={rotuloVarAB}>Var $</th>
                       <th style={{ ...TH2, color: "var(--brand)" }}>Var %</th>
                     </Fragment>
                   ))}
@@ -3286,8 +3315,7 @@ export default function MonthEndPLPage() {
             {bloques.map(bl => {
               const a = total ? totalPL(eA, bl.h) : val(eA, code, bl.h);
               const b = total ? totalPL(eB, bl.h) : val(eB, code, bl.h);
-              const d = a === null || b === null ? null : a - b;
-              const p = d === null || !b ? null : d / Math.abs(b);
+              const { d, p } = varABn(a, b);
               const cv = d === null || d === 0 ? "var(--text-secondary)"
                 : d > 0 ? "var(--positive)" : "var(--negative)";
               return (
@@ -3326,8 +3354,8 @@ export default function MonthEndPLPage() {
               //
               // ⚠️ `Var %` NO lleva fórmula: es `d / |b|`, un cociente con
               // valor absoluto abajo, y el contrato sólo sabe restar columnas.
-              { label: "Var $", ancho: 15, formato: "usd2" as const,
-                resta: [base, base + 1] as [number, number] },
+              { label: rotuloXlVar, ancho: 15, formato: "usd2" as const,
+                resta: restaAB(base, base + 1) },
               { label: "Var %", ancho: 10, formato: "pct" as const },
               ];
             }),
@@ -3340,8 +3368,8 @@ export default function MonthEndPLPage() {
               ...bloques.flatMap(bl => {
                 const a = total ? totalPL(eA, bl.h) : val(eA, code, bl.h);
                 const b = total ? totalPL(eB, bl.h) : val(eB, code, bl.h);
-                const d = a === null || b === null ? null : a - b;
-                return [a, b, d, d === null || !b ? null : d / Math.abs(b)];
+                const { d, p } = varABn(a, b);
+                return [a, b, d, p];
               }),
               nota || null,
             ],
@@ -3402,7 +3430,7 @@ export default function MonthEndPLPage() {
                     <Fragment key={bl.h}>
                       <th style={{ ...TH2, borderLeft: BL }}>{etiqueta(idA)}</th>
                       <th style={TH2}>{etiqueta(idB)}</th>
-                      <th style={{ ...TH2, color: "var(--brand)" }}>Var $</th>
+                      <th style={{ ...TH2, color: "var(--brand)" }} title={rotuloVarAB}>Var $</th>
                       <th style={{ ...TH2, color: "var(--brand)" }}>Var %</th>
                     </Fragment>
                   ))}
@@ -3538,7 +3566,7 @@ export default function MonthEndPLPage() {
                           {etiqueta(u.id)}
                         </th>
                       ))}
-                      <th style={{ ...TH2, color: "var(--brand)" }}>Var $</th>
+                      <th style={{ ...TH2, color: "var(--brand)" }} title={rotuloVarAB}>Var $</th>
                       <th style={{ ...TH2, color: "var(--brand)" }}>Var %</th>
                       {usadas.slice(trasVariacion).map(u => (
                         <th key={`b${u.i}`} style={TH2}>{etiqueta(u.id)}</th>
@@ -3572,13 +3600,15 @@ export default function MonthEndPLPage() {
                     {bloques.map(bl => {
                       const a = dato(vA, gA, f.code, bl.h);
                       const b = dato(vB, gB, f.code, bl.h);
-                      const d = a === null || b === null ? null : a - b;
+                      const vr = varABn(a, b);
+                      const d = vr.d;
                       // ⚠️ Se divide por el VALOR ABSOLUTO de la base. Dividir
                       // por el valor con signo invierte la lectura cuando la
                       // base es negativa: un GOP que empeora de −118,970 a
                       // −151,862 saldría como «+28%», en verde. El Excel del
                       // owner tiene justo esa vuelta.
-                      const p = d === null || !b ? null : d / Math.abs(b);
+                      // (con años distintos la base es el año menor: `varABn`)
+                      const p = vr.p;
                       const cv = d === null || d === 0 ? "var(--text-secondary)"
                         : (f.gasto ? d < 0 : d > 0) ? "var(--positive)" : "var(--negative)";
                       const num = (x: number | null) => x === null ? "—" : usd(x);
@@ -3669,8 +3699,7 @@ export default function MonthEndPLPage() {
                     {bloques.map(bl => {
                       const a = sub.valor(gA, bl.h);
                       const b = sub.valor(gB, bl.h);
-                      const d = a - b;
-                      const p = !b ? null : d / Math.abs(b);
+                      const { d, p } = varAB(a, b);
                       const cv = d === 0 ? "var(--text-secondary)"
                         : (f.gasto ? d < 0 : d > 0) ? "var(--positive)" : "var(--negative)";
                       // ⚠️ La sub-fila tiene que traer EXACTAMENTE las mismas
@@ -3784,7 +3813,7 @@ export default function MonthEndPLPage() {
                     <Fragment key={bl.h}>
                       <th style={{ ...TH2, borderLeft: "2px solid var(--border-medium)" }}>{etiqueta(idA)}</th>
                       <th style={TH2}>{etiqueta(idB)}</th>
-                      <th style={{ ...TH2, color: "var(--brand)" }}>Var $</th>
+                      <th style={{ ...TH2, color: "var(--brand)" }} title={rotuloVarAB}>Var $</th>
                       <th style={{ ...TH2, color: "var(--brand)" }}>Var %</th>
                     </Fragment>
                   ))}
@@ -3864,7 +3893,7 @@ export default function MonthEndPLPage() {
                 <tr>
                   <th style={{ ...TH, textAlign: "left" }}>{periodo}</th>
                   {usadas.slice(0, trasVariacion).map(u => <th key={u.i} style={TH}>{etiqueta(u.id)}</th>)}
-                  <th style={{ ...TH, color: "var(--brand)" }}>{t("variacionD")}</th>
+                  <th style={{ ...TH, color: "var(--brand)" }} title={rotuloVarAB}>{t("variacionD")}</th>
                   <th style={{ ...TH, color: "var(--brand)" }}>{t("variacionP")}</th>
                   {usadas.slice(trasVariacion).map(u => <th key={u.i} style={TH}>{etiqueta(u.id)}</th>)}
                 </tr>
@@ -3901,7 +3930,7 @@ export default function MonthEndPLPage() {
                       // porcentuales, no dólares. Restar los dólares del GOP
                       // acá diría cualquier cosa.
                       const dm = f.margen && !v.sinDato
-                        ? margen(cols[varA], f.code) - margen(cols[varB], f.code) : null;
+                        ? varAB(margen(cols[varA], f.code), margen(cols[varB], f.code)).d : null;
                       const color = v.sinDato || vacio(f, cols[varA]) || v.d === 0 ? "var(--text-secondary)"
                         : v.bueno ? "var(--positive)" : "var(--negative)";
                       return (
@@ -3963,7 +3992,7 @@ export default function MonthEndPLPage() {
         };
         const filaClase = (k: typeof CLASES[number]["key"]) => {
           const a = gastoClase(varA, k), b = gastoClase(varB, k);
-          const d = sinDatoVar ? null : a - b;
+          const d = sinDatoVar ? null : varAB(a, b).d;
           return { d, bueno: d !== null && d < 0 };
         };
         const conceptos: { label: string; v: { d: number | null; bueno: boolean }; fuerte?: boolean }[] = [
@@ -3988,7 +4017,7 @@ export default function MonthEndPLPage() {
               <thead>
                 <tr>
                   <th style={{ ...TH, textAlign: "left" }}>{tc("concept")}</th>
-                  <th style={TH}>{t("variacionDolar")}</th>
+                  <th style={TH} title={rotuloVarAB}>{t("variacionDolar")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -4225,8 +4254,9 @@ export default function MonthEndPLPage() {
         const fila = (k: string | null) => {
           const a = k === null ? total(varA) : valor(varA, k);
           const b = k === null ? total(varB) : valor(varB, k);
-          const d = sinDatoVar ? 0 : a - b;
-          const p = b !== 0 ? d / Math.abs(b) : 0;
+          const vr = varAB(a, b);
+          const d = sinDatoVar ? 0 : vr.d;
+          const p = vr.p ?? 0;
           const bueno = esGasto ? d < 0 : d > 0;
           const color = sinDatoVar || d === 0 ? "var(--text-secondary)"
             : bueno ? "var(--positive)" : "var(--negative)";
@@ -4284,7 +4314,7 @@ export default function MonthEndPLPage() {
                       {esProp ? t("hdrCuenta") : t("hdrDepartamento")} · {periodo}
                     </th>
                     {usadas.slice(0, trasVariacion).map(u => <th key={u.i} style={TH}>{etiqueta(u.id)}</th>)}
-                    <th style={TH}>{t("variacionD")}</th>
+                    <th style={TH} title={rotuloVarAB}>{t("variacionD")}</th>
                     <th style={TH}>{t("variacionP")}</th>
                     {usadas.slice(trasVariacion).map(u => <th key={u.i} style={TH}>{etiqueta(u.id)}</th>)}
                   </tr>
@@ -4337,7 +4367,7 @@ export default function MonthEndPLPage() {
               <tr>
                 <th style={{ ...TH, textAlign: "left" }}>ACCOUNT DESCRIPTION</th>
                 {usadas.slice(0, trasVariacion).map(u => <th key={u.i} style={TH}>{etiqueta(u.id)}</th>)}
-                <th style={{ ...TH, color: "var(--brand)" }}>{t("variacionD")}</th>
+                <th style={{ ...TH, color: "var(--brand)" }} title={rotuloVarAB}>{t("variacionD")}</th>
                 <th style={{ ...TH, color: "var(--brand)" }}>{t("variacionP")}</th>
                 {usadas.slice(trasVariacion).map(u => <th key={u.i} style={TH}>{etiqueta(u.id)}</th>)}
               </tr>
@@ -4388,8 +4418,9 @@ export default function MonthEndPLPage() {
               {CLASES.map(c => {
                 const a = gastoClase(varA, c.key);
                 const b = gastoClase(varB, c.key);
-                const d = sinDatoVar ? 0 : a - b;
-                const p = b !== 0 ? d / Math.abs(b) : 0;
+                const vr = varAB(a, b);
+                const d = sinDatoVar ? 0 : vr.d;
+                const p = vr.p ?? 0;
                 // Son todas cuentas de GASTO: gastar de mas siempre es peor.
                 const color = sinDatoVar || d === 0 ? "var(--text-secondary)"
                   : d < 0 ? "var(--positive)" : "var(--negative)";
@@ -4427,9 +4458,9 @@ export default function MonthEndPLPage() {
 
               {(() => {
                 const tot = (i: number) => CLASES.reduce((s, c) => s + gastoClase(i, c.key), 0);
-                const d = sinDatoVar ? 0 : tot(varA) - tot(varB);
-                const b = tot(varB);
-                const p = b !== 0 ? d / Math.abs(b) : 0;
+                const vr = varAB(tot(varA), tot(varB));
+                const d = sinDatoVar ? 0 : vr.d;
+                const p = vr.p ?? 0;
                 const color = sinDatoVar || d === 0 ? "var(--text-secondary)"
                   : d < 0 ? "var(--positive)" : "var(--negative)";
                 return (

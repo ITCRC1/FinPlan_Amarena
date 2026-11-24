@@ -1,6 +1,7 @@
 import { getEstadisticasCierre, type EstadisticasCierre, type PLDetail,
          type Scenario } from "@/lib/api";
 import type { Cuadro, ColumnaCuadro, FilaCuadro } from "@/lib/exportCuadro";
+import { difVar, invierte } from "@/lib/varianza";
 
 /**
  * La aritmética de los tres cortes, sin una línea de pantalla.
@@ -230,6 +231,22 @@ export function parDe(
   return [contra, budget];
 }
 
+/** El año del escenario de una versión, para orientar la varianza. */
+const anioDeVersion = (vi: number, versiones: { scenario_id: string }[],
+                       escenarios: Scenario[]) =>
+  escenarios.find(s => s.id === versiones[vi]?.scenario_id)?.year ?? null;
+
+/** El par en el orden en que se RESTA: año mayor − año menor si son de años
+ *  distintos (regla del owner, 2026-11-24); mismo año → `[contra, budget]`,
+ *  como siempre. */
+export function parOrientado(
+  par: [number, number], versiones: { scenario_id: string }[], escenarios: Scenario[],
+): [number, number] {
+  return invierte(anioDeVersion(par[0], versiones, escenarios),
+                  anioDeVersion(par[1], versiones, escenarios))
+    ? [par[1], par[0]] : par;
+}
+
 //: Cómo se llama cada tipo de versión en la cabecera, en una palabra.
 const TIPO_CORTO: Record<string, string> = {
   ACTUAL: "Actual", BUDGET: "Budget", FORECAST: "Forecast",
@@ -354,7 +371,10 @@ export function celdasDe(
     if (!par) return vs;
     const a = de(par[0], c.meses, ci);
     const b = de(par[1], c.meses, ci);
-    return [...vs, a === null || b === null ? null : a - b];
+    // Año mayor − año menor si el par es de años distintos (regla del owner).
+    return [...vs, a === null || b === null ? null
+      : difVar(a, b, anioDeVersion(par[0], versiones, escenarios),
+               anioDeVersion(par[1], versiones, escenarios))];
   });
 }
 
@@ -567,7 +587,10 @@ export function cuadroTresCortes(
       // La primera columna de este corte, base 0 sobre `columnas` (la 0 es el
       // rótulo de la fila).
       const base = 1 + cortes.slice(0, ci).reduce((a, x) => a + anchoCorte(x), 0);
-      const par = parDe(c, versiones, escenarios, vista);
+      const par0 = parDe(c, versiones, escenarios, vista);
+      // La fórmula resta en el MISMO orden que la pantalla: año mayor − año
+      // menor cuando el par es de años distintos.
+      const par = par0 ? parOrientado(par0, versiones, escenarios) : null;
       return [
         // ⚠️ DOS líneas: la versión arriba, el período abajo. Y la raya gruesa
         // en la primera columna de cada bloque, que es lo que separa el mes del
@@ -593,6 +616,13 @@ export function cuadroTresCortes(
         ...(par
           ? [{ label: ROTULO_VAR, ancho: 16,
                formato: "usd2" as const,
+               // Años distintos: la cabecera dice cuál menos cuál.
+               ...(par !== par0
+                 ? { sub: `${corto(versiones[par[0]].scenario_id)} `
+                     + `${anioDeVersion(par[0], versiones, escenarios)} − `
+                     + `${corto(versiones[par[1]].scenario_id)} `
+                     + `${anioDeVersion(par[1], versiones, escenarios)}` }
+                 : {}),
                ...(colDe(par[0], ci, base) !== null
                    && colDe(par[1], ci, base) !== null
                  ? { resta: [colDe(par[0], ci, base)!,

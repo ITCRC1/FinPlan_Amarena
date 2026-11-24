@@ -1,6 +1,6 @@
 import type { DetalleCelda, Scenario } from "@/lib/api";
 import type { Cuadro, ColumnaCuadro, FilaCuadro } from "@/lib/exportCuadro";
-import { celdasDe, cortesDe, parDe, ROTULO_VAR, rotulosDeVersion, suma,
+import { celdasDe, cortesDe, parDe, parOrientado, ROTULO_VAR, rotulosDeVersion, suma,
          vistaDe, type Corte, type Vista } from "@/lib/tresCortes";
 
 /**
@@ -144,7 +144,10 @@ export function cuadroCheckbookCortes(
       const base = 1 + cortes.slice(0, ci).reduce(
         (a, x) => a + vista.columnas.length
                   + (parDe(x, todas, escenarios, vista) ? 1 : 0), 0);
-      const par = parDe(c, todas, escenarios, vista);
+      const par0 = parDe(c, todas, escenarios, vista);
+      // La fórmula resta en el MISMO orden que `celdasDe`: año mayor − año
+      // menor cuando el par es de años distintos (regla del owner, 2026-11-24).
+      const par = par0 ? parOrientado(par0, todas, escenarios) : null;
       return [
         // ⚠️ DOS líneas y la raya gruesa que abre el bloque: la misma cabecera
         // del P&L (owner, 2026-09-30).

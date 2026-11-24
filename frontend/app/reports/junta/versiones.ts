@@ -16,6 +16,9 @@ export interface Version {
   id: string;
   label: string;
   col?: PLColumn;
+  /** El año del escenario. Con años distintos la Δ es año mayor − año menor
+   *  (regla del owner, 2026-11-24). */
+  anio?: number | null;
 }
 
 /**

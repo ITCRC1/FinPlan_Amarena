@@ -9,6 +9,7 @@ import {
 import { bajarCuadros, type Cuadro, type FormatoCol } from "@/lib/exportCuadro";
 import { useEscenarioDe } from "@/lib/escenarioPreferido";
 import IrA from "@/components/IrA";
+import { varianza, rotuloVarianza } from "@/lib/varianza";
 
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 const MONTHS_EN = ["January","February","March","April","May","June","July","August","September","October","November","December"];
@@ -133,11 +134,21 @@ export default function OperationSnapshotPage() {
   const aLeft = leftCol(0), bLeft = budgetId ? leftCol(1) : undefined;
   const aRight = rightCol(0), bRight = budgetId ? rightCol(1) : undefined;
 
+  // Var: años distintos → año mayor − año menor, % sobre el año menor (regla
+  // del owner). Mismo año → Actual − Budget, como siempre. `pMn`/`pYn` son el %
+  // con `null` cuando la base es cero (el «—»).
+  const scnA = scenarios.find(s => s.id === actualId);
+  const scnB = budgetId ? scenarios.find(s => s.id === budgetId) : undefined;
+  const anioA = scnA?.year, anioB = scnB?.year;
+  const titVar = scnA && scnB ? rotuloVarianza(scnLabel(scnA), anioA, scnLabel(scnB), anioB) : undefined;
+  const difAnios = anioA != null && anioB != null && anioA !== anioB;
   const rows = useMemo(() => METRICS.map(mt => {
     const aM = mt.get(aLeft), bM = mt.get(bLeft), aY = mt.get(aRight), bY = mt.get(bRight);
-    return { mt, aM, bM, vM: aM - bM, pM: bM ? (aM - bM) / Math.abs(bM) : 0,
-             aY, bY, vY: aY - bY, pY: bY ? (aY - bY) / Math.abs(bY) : 0 };
-  }), [aLeft, bLeft, aRight, bRight]);
+    const xM = varianza({ valor: aM, anio: anioA }, { valor: bM, anio: anioB }, 0);
+    const xY = varianza({ valor: aY, anio: anioA }, { valor: bY, anio: anioB }, 0);
+    return { mt, aM, bM, vM: xM.dif, pM: xM.pct ?? 0, pMn: xM.pct,
+             aY, bY, vY: xY.dif, pY: xY.pct ?? 0, pYn: xY.pct };
+  }), [aLeft, bLeft, aRight, bRight, anioA, anioB]);
 
   const sel: React.CSSProperties = { background: "var(--bg-input)", color: "var(--text-primary)", border: "1px solid var(--border-medium)", borderRadius: 6, padding: "6px 10px", fontSize: 13, fontWeight: 600, cursor: "pointer" };
   const pcol = (p: number) => Math.abs(p) < 0.0001 ? "var(--text-disabled)" : p > 0 ? "var(--positive)" : "var(--negative)";
@@ -165,7 +176,7 @@ export default function OperationSnapshotPage() {
         { label: tc("metric"), ancho: 30, formato: "texto" },
         { label: nA, ancho: 18, formato: "usd" },
         { label: nB, ancho: 18, formato: "usd" },
-        { label: "Var", ancho: 18, formato: "usd" },
+        { label: difAnios ? `Var (${titVar})` : "Var", ancho: 18, formato: "usd" },
       ],
       filas: rows.map(r => {
         // METRICS devuelve la ocupación ya multiplicada por 100 para pintarla;
@@ -173,7 +184,8 @@ export default function OperationSnapshotPage() {
         const esc = r.mt.kind === "pct" ? 100 : 1;
         const av = (kind === "left" ? r.aM : r.aY) / esc;
         const bv = (kind === "left" ? r.bM : r.bY) / esc;
-        return { label: r.mt.label, es_total: !!r.mt.strong, formato: fmtDe(r.mt.kind), valores: [av, bv, av - bv] };
+        const dv = (kind === "left" ? r.vM : r.vY) / esc;
+        return { label: r.mt.label, es_total: !!r.mt.strong, formato: fmtDe(r.mt.kind), valores: [av, bv, dv] };
       }),
     });
 
@@ -183,12 +195,12 @@ export default function OperationSnapshotPage() {
       hoja: "Var %",
       columnas: [
         { label: tc("metric"), ancho: 30, formato: "texto" },
-        { label: `Var % ${pLbl}`, ancho: 16, formato: "pct" },
-        { label: `Var % ${ytdLbl}`, ancho: 16, formato: "pct" },
+        { label: `Var % ${pLbl}${difAnios ? ` (${titVar})` : ""}`, ancho: 16, formato: "pct" },
+        { label: `Var % ${ytdLbl}${difAnios ? ` (${titVar})` : ""}`, ancho: 16, formato: "pct" },
       ],
       filas: rows.map(r => ({
         label: r.mt.label, es_total: !!r.mt.strong,
-        valores: [r.bM ? r.pM : null, r.bY ? r.pY : null],
+        valores: [r.pMn, r.pYn],
       })),
     };
 
@@ -211,13 +223,14 @@ export default function OperationSnapshotPage() {
         <thead>
           <tr style={{ background: "var(--bg-header)" }}>
             <th style={{ textAlign: "left", padding: "9px 16px", fontSize: 10, fontWeight: 800, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: 0.6 }}>Metric</th>
-            {["Actual","Budget","Var $","Var %"].map(h => <th key={h} style={{ textAlign: "right", padding: "9px 14px", fontSize: 10, fontWeight: 800, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: 0.6 }}>{h}</th>)}
+            {["Actual","Budget","Var $","Var %"].map(h => <th key={h} title={h.startsWith("Var") ? titVar : undefined} style={{ textAlign: "right", padding: "9px 14px", fontSize: 10, fontWeight: 800, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: 0.6 }}>{h}</th>)}
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => {
             const av = kind === "left" ? r.aM : r.aY, bv = kind === "left" ? r.bM : r.bY;
             const vAbs = kind === "left" ? r.vM : r.vY, vp = kind === "left" ? r.pM : r.pY;
+            const vpn = kind === "left" ? r.pMn : r.pYn;
             const strong = r.mt.strong;
             const vc = strong ? (vp >= 0 ? "#5ee0a0" : "#ff8e8e") : pcol(vp);
             const rowBg = strong ? "linear-gradient(90deg, #16234d, #244481)" : (r.mt.tint ?? (i % 2 ? "rgba(255,255,255,0.018)" : "transparent"));
@@ -230,7 +243,7 @@ export default function OperationSnapshotPage() {
                 <td className="mono" style={{ textAlign: "right", padding: "11px 14px", fontSize: 15, fontWeight: strong ? 800 : 700, color: strong ? "#fff" : "var(--text-primary)" }}>{fmtVal(av, r.mt.kind)}</td>
                 <td className="mono" style={{ textAlign: "right", padding: "11px 14px", fontSize: 14, fontWeight: 600, color: strong ? "#cdd6ea" : "var(--text-secondary)" }}>{fmtVal(bv, r.mt.kind)}</td>
                 <td className="mono" style={{ textAlign: "right", padding: "11px 14px", fontSize: 13.5, fontWeight: 800, color: vc }}>{fmtVarAbs(vAbs, r.mt.kind)}</td>
-                <td className="mono" style={{ textAlign: "right", padding: "11px 14px", fontSize: 13.5, fontWeight: 800, color: vc }}>{bv ? (vp >= 0 ? "" : "-") + Math.abs(vp*100).toFixed(1) + "%" : "—"}</td>
+                <td className="mono" style={{ textAlign: "right", padding: "11px 14px", fontSize: 13.5, fontWeight: 800, color: vc }}>{vpn !== null ? (vp >= 0 ? "" : "-") + Math.abs(vp*100).toFixed(1) + "%" : "—"}</td>
               </tr>
             );
           })}

@@ -24,6 +24,7 @@ import { useSearchParams } from "next/navigation";
 
 import { getScenarios, getPLDetail, type Scenario, type PLDetail } from "@/lib/api";
 import { HOTEL_ID } from "@/lib/hotel";
+import { rotuloVarianza, varianza } from "@/lib/varianza";
 import { useEscenarioDe } from "@/lib/escenarioPreferido";
 import IrA from "@/components/IrA";
 import { bajarPLDetailExcel } from "@/lib/api";
@@ -201,6 +202,15 @@ const statsDe = useCallback(
   });
 
   const hayVar = (datos?.versiones.length ?? 0) >= 2;
+  /** Los años de la principal y de la primera comparada: si son distintos, la
+   *  Var es año mayor − año menor (regla del owner, 2026-11-24). */
+  const anioDe = (i: number) =>
+    escenarios.find(s => s.id === datos?.versiones[i]?.scenario_id)?.year ?? null;
+  const anioA = anioDe(0), anioB = anioDe(1);
+  const tituloVar = hayVar && datos
+    ? rotuloVarianza(datos.versiones[0].escenario, anioA,
+                     datos.versiones[1].escenario, anioB)
+    : undefined;
   const anchoCols = ventana.length + (datos?.versiones.length ?? 1) + (hayVar ? 2 : 0);
 
   return (
@@ -382,7 +392,7 @@ const statsDe = useCallback(
             </div>
           )}
 
-          {vista === "cierre" ? <Cierre datos={datos} mes={mes} /> : (
+          {vista === "cierre" ? <Cierre datos={datos} mes={mes} anios={[anioA, anioB]} /> : (
           <div className="fin-scroll-x" style={{ overflowX: "auto" }}>
             <table className="fin-table" style={{ minWidth: 300 + anchoCols * 95 }}>
               <thead>
@@ -399,8 +409,8 @@ const statsDe = useCallback(
                   ))}
                   {hayVar && (
                     <>
-                      <th style={TD}>Var $</th>
-                      <th style={TD}>Var %</th>
+                      <th style={TD} title={tituloVar}>Var $</th>
+                      <th style={TD} title={tituloVar}>Var %</th>
                     </>
                   )}
                 </tr>
@@ -420,10 +430,15 @@ const statsDe = useCallback(
                   const tot = f.series.map(sr => corte(sr));
                   const a = tot[0] ?? null;
                   const b = hayVar ? (tot[1] ?? null) : null;
-                  const d = a !== null && b !== null ? a - b : null;
+                  // Año mayor − año menor si son de años distintos (regla del
+                  // owner); mismo año, principal − comparada como siempre.
+                  const vr = a !== null && b !== null
+                    ? varianza({ valor: a, anio: anioA }, { valor: b, anio: anioB }, 0)
+                    : null;
+                  const d = vr ? vr.dif : null;
                   // Sobre base cero no hay porcentaje: un 0% o un ∞ serían una
                   // lectura inventada. Con enero a mayo en cero pasa seguido.
-                  const p = d !== null && b ? d / Math.abs(b) : null;
+                  const p = vr ? vr.pct : null;
                   const principal = f.series[0];
                   return (
                     <tr key={i} style={{ background: fondo }}>

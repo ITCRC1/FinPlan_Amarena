@@ -11,6 +11,7 @@ import {
 } from "@/lib/api";
 import { bajarCuadros, type FilaCuadro, type Cuadro } from "@/lib/exportCuadro";
 import { useEscenarioDe } from "@/lib/escenarioPreferido";
+import { difPuntos, rotuloVarianza } from "@/lib/varianza";
 import IrA from "@/components/IrA";
 
 const MONTHS_FALLBACK = ["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
@@ -219,16 +220,22 @@ export default function CountryMixPage() {
   useEffect(() => { if (actId && budId) load(actId, budId, ytd, metric); }, [actId, budId, ytd, metric, load]);
 
   const isOther = (c: string) => /^(others?|otros?|otro|resto)$/i.test(c.trim());
+  /** Años de los dos selectores: si difieren, la variación en puntos es año
+   *  mayor − año menor (regla del owner, 2026-11-24). */
+  const anioA = scenarios.find(s => s.id === actId)?.year ?? null;
+  const anioB = scenarios.find(s => s.id === budId)?.year ?? null;
+  const dpp = (a: number, b: number) => difPuntos(a, b, anioA, anioB);
+  const rotuloVar = rotuloVarianza("Actual", anioA, "Budget", anioB);
   const rows = useMemo(() => {
     if (!act) return [];
     const budByC = new Map((bud?.countries ?? []).map(c => [c.country, c.pct]));
     const mapped = act.countries.map(c => {
       const bPct = budByC.get(c.country) ?? 0;
-      return { country: c.country, value: c.value, aPct: c.pct, bPct, varpp: (c.pct - bPct) * 100 };
+      return { country: c.country, value: c.value, aPct: c.pct, bPct, varpp: dpp(c.pct, bPct) * 100 };
     });
     // "Others"/"Otros" siempre al final, aunque tenga % alto
     return [...mapped.filter(r => !isOther(r.country)), ...mapped.filter(r => isOther(r.country))];
-  }, [act, bud]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [act, bud, anioA, anioB]); // eslint-disable-line react-hooks/exhaustive-deps
   // Donut: top 9 países + "Otros" agrupado (para no saturar)
   const pie = useMemo(() => {
     if (!rows.length) return [] as { country: string; pct: number }[];
@@ -331,7 +338,7 @@ export default function CountryMixPage() {
         const filas: FilaCuadro[] = orden.map(c => {
           const v = porMes.get(c.country) ?? new Array(12).fill(0);
           const b = bPct.get(c.country) ?? 0;
-          return { label: c.country, valores: [...v, c.value, c.pct, b, c.pct - b] };
+          return { label: c.country, valores: [...v, c.value, c.pct, b, dpp(c.pct, b)] };
         });
         const sum = (i: number) => orden.reduce((t, c) => t + ((porMes.get(c.country) ?? [])[i] ?? 0), 0);
         filas.push({
@@ -340,7 +347,7 @@ export default function CountryMixPage() {
                     aMix.total,
                     orden.reduce((t, c) => t + c.pct, 0),
                     orden.reduce((t, c) => t + (bPct.get(c.country) ?? 0), 0),
-                    orden.reduce((t, c) => t + c.pct - (bPct.get(c.country) ?? 0), 0)],
+                    orden.reduce((t, c) => t + dpp(c.pct, bPct.get(c.country) ?? 0), 0)],
         });
 
         cuadros.push({
@@ -355,7 +362,8 @@ export default function CountryMixPage() {
             { label: `YTD ${MONTHS[ytd - 1]}`, ancho: 12, formato: "num" as const },
             { label: "Mix Actual", ancho: 12, formato: "pct" as const },
             { label: "Mix Budget", ancho: 12, formato: "pct" as const },
-            { label: "Variance (pp)", ancho: 14, formato: "pct" as const },
+            { label: anioA != null && anioB != null && anioA !== anioB
+                ? `Variance (pp) ${rotuloVar}` : "Variance (pp)", ancho: 14, formato: "pct" as const },
           ],
           filas,
         });
@@ -506,7 +514,7 @@ export default function CountryMixPage() {
                   <th style={{ ...th, textAlign: "right" }}>{metric === "pax" ? "Pax" : t("nights")}</th>
                   <th style={{ ...th, textAlign: "right" }}>Actual YTD {MONTHS[ytd-1]}</th>
                   <th style={{ ...th, textAlign: "right" }}>Budget</th>
-                  <th style={{ ...th, textAlign: "right" }}>Variance</th>
+                  <th style={{ ...th, textAlign: "right" }} title={rotuloVar}>Variance</th>
                 </tr>
               </thead>
               <tbody>
