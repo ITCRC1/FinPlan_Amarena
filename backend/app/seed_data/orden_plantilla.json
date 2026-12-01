@@ -3823,6 +3823,11 @@
     },
     {
       "dept_code": "0250",
+      "cuenta": "8001",
+      "clase": "BelowGOP"
+    },
+    {
+      "dept_code": "0250",
       "cuenta": "8005",
       "clase": "BelowGOP"
     },
