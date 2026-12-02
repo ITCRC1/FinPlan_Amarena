@@ -47,6 +47,7 @@ export default function ManagementFeesPage() {
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [scenarioId, setScenarioId] = usePlanningScenarioConUrl();
   const [revByMonth, setRevByMonth] = useState<number[]>(Array(12).fill(0));
+  const [clubByMonth, setClubByMonth] = useState<number[]>(Array(12).fill(0));
   const [pct3, setPct3] = useState<number[]>(Array(12).fill(0));   // % (0..100)
   const [pct5, setPct5] = useState<number[]>(Array(12).fill(0));
   const [pctReserve, setPctReserve] = useState<number[]>(Array(12).fill(0));
@@ -71,11 +72,19 @@ export default function ManagementFeesPage() {
       getPLMonthly(sid), getPLManualInputs(sid), getNonOp(sid)]);
     // Revenue base per month from the P&L
     const rev = Array(12).fill(0);
+    // El ingreso del Club Madresal se muestra aparte y se RESTA de la base del
+    // honorario: el fee del hotel se paga solo por el hotel (owner, 2026-12-02).
+    // El Club lleva su propio fee, digitado en el auxiliar. El motor hace la
+    // misma resta (`base_de_honorarios` en pl_engine.py); acá solo se refleja.
+    const club = Array(12).fill(0);
     for (const m of pl.months) {
       const r = m.lines.find(l => l.line_code === "TOTAL_REVENUES");
       rev[m.month - 1] = r ? r.amount_usd : 0;
+      const c = m.lines.find(l => l.line_code === "REV_CLUB");
+      club[m.month - 1] = c ? c.amount_usd : 0;
     }
     setRevByMonth(rev);
+    setClubByMonth(club);
     const p3 = Array(12).fill(0), p5 = Array(12).fill(0), pr = Array(12).fill(0);
     for (const mi of manual) {
       p3[mi.month - 1] = parseFloat(mi.mgmt_fee_pct_3 || "0") * 100;
@@ -175,10 +184,15 @@ export default function ManagementFeesPage() {
     } finally { setSaving(false); }
   }
 
-  const fee3 = (i: number) => revByMonth[i] * (pct3[i] || 0) / 100;
-  const fee5 = (i: number) => revByMonth[i] * (pct5[i] || 0) / 100;
+  // Base del honorario = ingreso total − ingreso del Club. La reserva de
+  // capital NO: es del inmueble entero y sigue sobre el ingreso total.
+  const baseByMonth = revByMonth.map((v, i) => v - (clubByMonth[i] || 0));
+  const fee3 = (i: number) => baseByMonth[i] * (pct3[i] || 0) / 100;
+  const fee5 = (i: number) => baseByMonth[i] * (pct5[i] || 0) / 100;
   const feeRes = (i: number) => revByMonth[i] * (pctReserve[i] || 0) / 100;
   const totalRev = revByMonth.reduce((s, v) => s + v, 0);
+  const totalClub = clubByMonth.reduce((s, v) => s + v, 0);
+  const totalBase = baseByMonth.reduce((s, v) => s + v, 0);
   const totalFee3 = revByMonth.reduce((s, v, i) => s + fee3(i), 0);
   const totalFee5 = revByMonth.reduce((s, v, i) => s + fee5(i), 0);
   const totalRes = revByMonth.reduce((s, v, i) => s + feeRes(i), 0);
@@ -190,6 +204,10 @@ export default function ManagementFeesPage() {
     // multiplica por cien al primer cálculo que alguien le encime.
     const filas: FilaCuadro[] = [
       { label: t("totalRevenue"), valores: [...revByMonth, totalRev] },
+      { label: "(−) Ingreso Madresal", nivel: 1,
+        valores: [...clubByMonth.map(v => -v), -totalClub] },
+      { label: "= Ingreso Hotel · base del fee", es_total: true,
+        valores: [...baseByMonth, totalBase] },
       { label: "Mgmt Fee %", nivel: 1, formato: "pct",
         valores: [...pct3.map(v => (v || 0) / 100), null] },
       { label: "Mgmt Fee $", nivel: 1, valores: [...revByMonth.map((_v, i) => fee3(i)), totalFee3] },
@@ -295,13 +313,38 @@ export default function ManagementFeesPage() {
                 </tr>
               </thead>
               <tbody>
-                {/* Revenue base */}
+                {/* Base del honorario: ingreso total − Club Madresal = hotel.
+                    El fee del hotel se paga solo por el hotel; el Club lleva el
+                    suyo, digitado en el auxiliar. */}
                 <tr style={{ background: "var(--bg-elevated)" }}>
                   <td style={{ color: "var(--text-secondary)", fontStyle: "italic", fontSize: 11 }}>{t("totalRevenue")}</td>
                   {revByMonth.map((v, i) => (
                     <td key={i} className="mono" style={{ textAlign: "right", fontSize: 11, color: "var(--text-secondary)" }}>{fmtUsd(v)}</td>
                   ))}
                   <td className="mono" style={{ textAlign: "right", fontSize: 11, color: "var(--text-secondary)" }}>{fmtUsd(totalRev)}</td>
+                </tr>
+                <tr style={{ background: "var(--bg-elevated)" }}>
+                  <td style={{ color: "var(--text-secondary)", fontStyle: "italic", fontSize: 11 }}>
+                    (−) Ingreso Madresal
+                  </td>
+                  {clubByMonth.map((v, i) => (
+                    <td key={i} className="mono" style={{ textAlign: "right", fontSize: 11, color: "var(--negative)" }}>
+                      {v ? `(${fmtUsd(v)})` : "—"}
+                    </td>
+                  ))}
+                  <td className="mono" style={{ textAlign: "right", fontSize: 11, color: "var(--negative)" }}>
+                    {totalClub ? `(${fmtUsd(totalClub)})` : "—"}
+                  </td>
+                </tr>
+                <tr style={{ background: "var(--bg-elevated)", borderTop: "1px solid var(--border-medium)" }}>
+                  <td style={{ color: "var(--text-primary)", fontSize: 11, fontWeight: 600 }}
+                      title="El honorario del hotel se cobra sobre el ingreso del hotel. El Club Madresal lleva su propio fee.">
+                    = Ingreso Hotel <span style={{ color: "var(--text-secondary)", fontWeight: 400 }}>· base del fee</span>
+                  </td>
+                  {baseByMonth.map((v, i) => (
+                    <td key={i} className="mono" style={{ textAlign: "right", fontSize: 11, fontWeight: 600, color: "var(--text-primary)" }}>{fmtUsd(v)}</td>
+                  ))}
+                  <td className="mono" style={{ textAlign: "right", fontSize: 11, fontWeight: 600, color: "var(--brand)" }}>{fmtUsd(totalBase)}</td>
                 </tr>
 
                 {/* Mgmt fee % row */}

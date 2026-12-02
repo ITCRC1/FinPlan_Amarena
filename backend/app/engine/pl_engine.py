@@ -97,6 +97,37 @@ OPERATING_GROUP_ORDER = [
 # SUSTAINABILITY y MISC_OTHER nunca tuvieron costo propio; AREC lo tiene, pero
 # baja al overhead (ver OVERHEAD_DEPT_GROUPS).
 REVENUE_ONLY_GROUPS = {"AREC", "SUSTAINABILITY", "MISC_OTHER"}
+
+# ── Qué ingreso NO paga honorarios de administración ──────────────────────────
+#
+# Owner, 2026-12-02: *«el fee en hotel se paga solo por hotel»*.
+#
+# El honorario del operador del HOTEL se cobra sobre el ingreso del hotel. El
+# Club Madresal es un negocio aparte —lleva sus propias cuotas y sus propios
+# fees, que se digitan en el auxiliar como `Manual-madresal fee`—, así que su
+# ingreso no puede entrar en la base del porcentaje del hotel: se estaría
+# cobrando dos veces por la misma plata.
+#
+# ⚠️ Esto es la BASE del porcentaje, no el TOTAL del P&L. `TOTAL_REVENUES`
+# sigue incluyendo al Club: lo que cambia es sobre cuánto se aplica el %.
+#
+# En una propiedad sin Club la resta es de cero y nada se mueve, así que la
+# regla es la misma para las cuatro.
+LINEAS_FUERA_DE_BASE_FEE = {"REV_CLUB"}
+
+
+def base_de_honorarios(total_revenue, revenue_por_linea):
+    """El ingreso sobre el que se aplica el % de management fee.
+
+    `revenue_por_linea` es un dict {line_code: monto} o {grupo: monto}; se
+    aceptan las dos formas porque los dos caminos del motor la arman distinto.
+    """
+    fuera = ZERO
+    for code, amt in (revenue_por_linea or {}).items():
+        lc = code if str(code).startswith("REV_") else f"REV_{code}"
+        if lc in LINEAS_FUERA_DE_BASE_FEE:
+            fuera += _d(amt)
+    return _d(total_revenue) - fuera
 OVERHEAD_GROUP_ORDER = [
     "ADMIN", "SALES", "MAINTENANCE", "IT", "UTILITIES",
     "CAFETERIA", "LAUNDRY_OPS", "AREC", FALLBACK_OVERHEAD_GROUP,
@@ -1174,8 +1205,11 @@ def calculate_full_pl(
         other_exp = _d(nonop.other_expenses)
     else:
         rent = _d(manual.rent)
-        mgmt_fee = total_revenue * _d(manual.mgmt_fee_pct_3)
-        royalties = total_revenue * _d(manual.mgmt_fee_pct_5)
+        # El % se aplica al ingreso del HOTEL, sin el Club (ver
+        # LINEAS_FUERA_DE_BASE_FEE). `total_revenue` no se toca.
+        base_fee = base_de_honorarios(total_revenue, rev)
+        mgmt_fee = base_fee * _d(manual.mgmt_fee_pct_3)
+        royalties = base_fee * _d(manual.mgmt_fee_pct_5)
         insurance = _d(manual.properties_insurance)
         other_exp = _d(manual.other_expenses)
     total_mgmt = mgmt_fee + royalties
@@ -1409,6 +1443,10 @@ def calculate_budget_pl_from_mapping(
             if _fallback:
                 seeds[_fallback] = seeds.get(_fallback, ZERO) + _amt
     total_rev = sum(seeds.values(), ZERO)
+    # La base del honorario se saca ACÁ, mientras `seeds` todavía tiene solo
+    # líneas de ingreso. Más abajo entran los `extra_seeds` (gastos de abajo del
+    # GOP) y el dict deja de ser el ingreso.
+    base_fee = base_de_honorarios(total_rev, seeds)
 
     if extra_seeds:
         for lc, amt in extra_seeds.items():
@@ -1432,13 +1470,16 @@ def calculate_budget_pl_from_mapping(
     # porcentaje, pero con un porcentaje cargado la fórmula seguía pisando el
     # monto a mano — y sin decir nada, porque las dos cifras caen en la misma
     # línea. Para volver al porcentaje se borra el monto del auxiliar.
-    for _lc, _pct in (("MGMT_FEE_3", manual.mgmt_fee_pct_3),
-                      ("MGMT_FEE_5_ROYALTIES", manual.mgmt_fee_pct_5),
-                      ("CAPITAL_RESERVE", manual.capital_reserve_pct)):
+    # Los honorarios se cobran sobre el ingreso del HOTEL: el Club Madresal
+    # queda fuera de la base (ver LINEAS_FUERA_DE_BASE_FEE). La reserva de
+    # capital NO: es del inmueble entero, así que sigue sobre el ingreso total.
+    for _lc, _pct, _base in (("MGMT_FEE_3", manual.mgmt_fee_pct_3, base_fee),
+                             ("MGMT_FEE_5_ROYALTIES", manual.mgmt_fee_pct_5, base_fee),
+                             ("CAPITAL_RESERVE", manual.capital_reserve_pct, total_rev)):
         if seeds.get(_lc):                       # digitado en el auxiliar
             continue
         if _d(_pct) > ZERO:
-            seeds[_lc] = total_rev * _d(_pct)
+            seeds[_lc] = _base * _d(_pct)
         else:
             seeds.setdefault(_lc, ZERO)
 
