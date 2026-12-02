@@ -1,0 +1,18 @@
+# `railway up` sube ESTA carpeta entera. El servicio del backend solo necesita
+# backend/ (su raíz configurada), así que todo lo demás se queda afuera: el
+# frontend con sus node_modules son cientos de megas que no pintan nada acá.
+frontend/
+node_modules/
+.git/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+Claude outputs/
+scripts/
+data/
+*.xlsx
+*.xlsm
+*.csv
+*.pdf
+*.docx
