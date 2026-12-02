@@ -50,6 +50,9 @@ from app.models.revenue_entry import RevenueEntry, REVENUE_LINES
 from app.models.scenario_stat import ScenarioStat
 
 from app.engine.revenue_calculator import calculate_revenue, RevenueResult
+# El mismo calculador para el driver de OPEX y el de costos: ver
+# `_recalc_opex_drivers`.
+from app.engine.cost_calculator import calculate_cost_amount
 from app.engine.payroll_calculator import (
     recalculate_entry, total_entry, repartir_beneficio,
 )
@@ -1242,6 +1245,53 @@ def _rooms_base_por_cuenta(
     return {c: m for c, m in base.items() if m}
 
 
+async def _recalc_opex_drivers(session, scenario: Scenario,
+                               revenue_results, cerrados=None,
+                               avisos=None) -> int:
+    """Reescribe los doce meses de cada línea de OPEX marcada como DRIVER.
+
+    Owner, 2026-12-02, sobre la 7716 Fees Madresal: «su saldo es 3% del ingreso
+    de madresal». El OPEX era todo digitado hasta acá.
+
+    Usa el MISMO calculador que los costos (`calculate_cost_amount`): los campos
+    se llaman igual y la cuenta es la misma, así que una sola implementación
+    sirve para los dos checkbooks. Si mañana cambia cómo se resuelve
+    `REVENUE_LINE`, cambia en un solo lugar.
+
+    ⚠️ **Las líneas MANUAL no se tocan.** Es la misma regla que en costos y la
+    que hace que el checkbook siga siendo del usuario: un driver es algo que
+    alguien declaró fila por fila, no un comportamiento que le cae encima.
+
+    ⚠️ **Los meses cerrados tampoco.** Un actual ya cargado no se recalcula
+    aunque el ingreso de ese mes se haya movido después.
+    """
+    cerrados = cerrados or set()
+    filas = (await session.execute(
+        select(OpexEntry).where(OpexEntry.scenario_id == scenario.id)
+    )).scalars().all()
+    tocadas = 0
+    for e in filas:
+        if not getattr(e, "es_driver", False):
+            continue
+        # Un driver en colones no tiene sentido —el % se aplica sobre un ingreso
+        # en dólares— y además `_derivar_monedas` le pisaría el monto. Se avisa
+        # en vez de elegir en silencio cuál de los dos gana.
+        if getattr(e, "en_colones", False):
+            if avisos is not None:
+                avisos.append(
+                    f"La línea {e.dept_code}/{e.account_code}/{e.detail_code} "
+                    f"tiene driver y está en colones: no se recalculó. Un "
+                    f"driver da dólares; pasala a USD.")
+            continue
+        for month in range(1, 13):
+            if month in cerrados:
+                continue
+            e.set_month(month, calculate_cost_amount(
+                e, month, revenue_results.get(month)))
+        tocadas += 1
+    return tocadas
+
+
 async def _recalc_allocations(session, scenario: Scenario,
                               avisos: list[str] | None = None,
                               cerrados: set[int] | None = None) -> int:
@@ -1851,6 +1901,18 @@ async def recalculate_scenario(session, scenario_id: str) -> dict:
         avisos.append(
             f"Noches sincronizadas: {noches} mes(es). El ADR, la ocupación y el "
             f"equilibrio en noches ya salen del modelo vivo.")
+
+    # Las líneas de OPEX con driver, DESPUÉS del ingreso y ANTES del P&L: su
+    # monto sale del ingreso de este mismo recálculo, no del de la vuelta
+    # anterior. Ver `_recalc_opex_drivers`.
+    opex_driver = await _recalc_opex_drivers(
+        session, scenario, revenue_results, cerrados, avisos)
+    if opex_driver:
+        avisos.append(
+            f"OPEX con driver: {opex_driver} línea(s) recalculadas desde el "
+            f"ingreso. Las líneas manuales no se tocaron.")
+    await session.flush()
+
     pl_lines = await _persist_pl(session, scenario, revenue_results, cerrados)
 
     # Marca de recálculo: se compara contra el updated_at de planilla / tipos de

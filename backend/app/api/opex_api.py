@@ -56,6 +56,11 @@ class EntryUpdate(BaseModel):
     nov: Optional[Decimal] = None; dec: Optional[Decimal] = None
     detail_desc: Optional[str] = None
     currency: Optional[str] = None
+    # Driver (mig 164): una línea puede ser un % de una línea de ingreso.
+    calc_mode: Optional[str] = None            # 'MANUAL' | 'DRIVER'
+    driver_type: Optional[str] = None          # 'REVENUE_LINE'
+    driver_pct_or_rate: Optional[Decimal] = None
+    revenue_line_ref: Optional[str] = None     # 'CLUB', 'ROOMS', ...
     crc_jan: Optional[Decimal] = None
     crc_feb: Optional[Decimal] = None
     crc_mar: Optional[Decimal] = None
@@ -100,6 +105,12 @@ def _entry_to_dict(e: OpexEntry) -> dict:
         "currency": e.currency or "USD",
         "crc_months": {m: str(getattr(e, f"crc_{m}") or 0) for m in MONTH_ATTRS},
         "crc_annual": str(sum(e.get_crc(m) for m in range(1, 13))),
+        # Driver (mig 164). 'MANUAL' es el default y el comportamiento de
+        # siempre: una fila DRIVER es la que el recálculo reescribe.
+        "calc_mode": e.calc_mode or "MANUAL",
+        "driver_type": e.driver_type or "",
+        "driver_pct_or_rate": str(e.driver_pct_or_rate or 0),
+        "revenue_line_ref": e.revenue_line_ref or "",
     }
 
 
@@ -623,7 +634,7 @@ async def list_opex_depts(scenario_id: str, db: AsyncSession = Depends(get_db)):
 @router.get("/opex/{scenario_id}/dept/{dept_code}/")
 async def get_dept_opex(scenario_id: str, dept_code: str, db: AsyncSession = Depends(get_db)):
     """Return all OPEX entries for a dept, grouped by account_code."""
-    await _get_scenario_or_404(scenario_id, db)
+    scenario = await _get_scenario_or_404(scenario_id, db)
     q = await db.execute(
         select(OpexEntry)
         .where(OpexEntry.scenario_id == scenario_id, OpexEntry.dept_code == dept_code)
@@ -653,6 +664,30 @@ async def get_dept_opex(scenario_id: str, dept_code: str, db: AsyncSession = Dep
         # la pantalla pueda enseñar el gran total que si coincide con el P&L.
         "allocated": repartido,
         "allocated_annual_total": str(sum(Decimal(r["total"]) for r in repartido)),
+        # El ingreso del mes, para PODER VALIDAR un driver a ojo.
+        #
+        # Owner, 2026-12-02: «ocupo que el ingreso aparezca para cada mes y así
+        # poder validar que la fórmula funciona». Es la misma idea del checkbook
+        # de costos, donde la línea de ingreso se ve arriba: un % sin su base a
+        # la vista es un número que hay que creer.
+        "revenue_reference": await _referencia_de_ingreso(db, scenario),
+    }
+
+
+async def _referencia_de_ingreso(db, scenario) -> dict:
+    """Ingreso por mes y por línea, solo para mostrar. No se edita ni se guarda."""
+    from app.engine.recalculate import load_revenue_results
+    rev = await load_revenue_results(db, scenario)
+    def _linea(r, nombre: str) -> str:
+        if nombre == "club":
+            return str(r.club + r.club_actividad + r.club_visitantes)
+        return str(getattr(r, nombre, 0))
+    campos = ("rooms", "food", "beverage", "activities", "transport",
+              "sustainability", "innoceana", "retail", "spa", "club")
+    return {
+        m: ({c: _linea(rev[m], c) for c in campos} | {"total": str(rev[m].total_revenue)}
+            if m in rev else {c: "0" for c in campos} | {"total": "0"})
+        for m in range(1, 13)
     }
 
 
@@ -703,6 +738,20 @@ async def update_opex_entry(
         entry.detail_desc = body.detail_desc
     if body.currency is not None:
         entry.currency = body.currency.upper()
+
+    # Driver (mig 164). Un driver en colones no se recalcula —el % da dólares—
+    # así que marcar DRIVER pasa la línea a USD en vez de dejar las dos reglas
+    # peleando por el mismo monto en silencio.
+    if body.calc_mode is not None:
+        entry.calc_mode = body.calc_mode.upper()
+        if entry.calc_mode == "DRIVER":
+            entry.currency = "USD"
+    if body.driver_type is not None:
+        entry.driver_type = body.driver_type.upper()
+    if body.driver_pct_or_rate is not None:
+        entry.driver_pct_or_rate = body.driver_pct_or_rate
+    if body.revenue_line_ref is not None:
+        entry.revenue_line_ref = body.revenue_line_ref.upper()
 
     for attr in MONTH_ATTRS:
         val = getattr(body, attr, None)

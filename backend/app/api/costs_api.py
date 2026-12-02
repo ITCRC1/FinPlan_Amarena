@@ -323,6 +323,11 @@ async def get_dept_checkbook(scenario_id: str, dept_code: str, db: AsyncSession 
                 "innoceana": str(rev_by_month[m].innoceana) if m in rev_by_month else "0",
                 "retail": str(rev_by_month[m].retail) if m in rev_by_month else "0",
                 "spa": str(rev_by_month[m].spa) if m in rev_by_month else "0",
+                # El Club son tres renglones y el P&L los junta en REV_CLUB:
+                # acá igual, para que el % de un driver "CLUB" se pueda validar
+                # contra el mismo número que muestra el reporte.
+                "club": str(rev_by_month[m].club + rev_by_month[m].club_actividad
+                            + rev_by_month[m].club_visitantes) if m in rev_by_month else "0",
                 "total": str(rev_by_month[m].total_revenue) if m in rev_by_month else "0",
                 "rooms_occupied": str(rev_by_month[m].rooms_occupied) if m in rev_by_month else "0",
                 "guests": str(rev_by_month[m].guests) if m in rev_by_month else "0",

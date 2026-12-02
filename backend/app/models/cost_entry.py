@@ -9,6 +9,10 @@ from app.db import Base
 REVENUE_LINES = (
     "ROOMS", "FOOD", "BEVERAGE", "ACTIVITIES", "TRANSPORT",
     "INNOCEANA", "RETAIL", "SPA", "SUSTAINABILITY",
+    # CLUB = cuota + actividad + visitantes, igual que REV_CLUB en el P&L.
+    # Lo pidió el fee del 3% de Madresal (7716), que es OPEX y no costo, pero
+    # la lista es la misma para los dos checkbooks.
+    "CLUB",
 )
 
 # Supported driver types

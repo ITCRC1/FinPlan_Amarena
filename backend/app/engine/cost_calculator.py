@@ -46,6 +46,11 @@ def _get_revenue_line(rev: RevenueResult, line_ref: str) -> Decimal:
         "INNOCEANA":      rev.innoceana,
         "RETAIL":         rev.retail,
         "SPA":            rev.spa,
+        # El Club Madresal son TRES renglones —cuota, actividad y visitantes— y
+        # el P&L los junta en REV_CLUB. Acá se suman igual: quien referencia
+        # "CLUB" quiere el ingreso del Club, no una de sus tres patas. Así el
+        # 3% de la 7716 da sobre lo mismo que muestra el reporte.
+        "CLUB":           (rev.club + rev.club_actividad + rev.club_visitantes),
     }
     return mapping.get(line_ref.upper(), ZERO)
 

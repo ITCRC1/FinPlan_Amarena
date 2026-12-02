@@ -16,6 +16,7 @@ import {
   getTipoCambio,
   opexExcelUrl, importOpexExcel, ArchivoYaSubido, addOpexLines,
   type Scenario, type OpexAccount, type OpexEntry, type OpexDeptCheckbook,
+  type CostRevenueRef,
   sembrarCuentas, recalcularOpexAlTc,
 } from "@/lib/api";
 import { mergeDepts, deptName, cargarDepartamentos, type CwlDept } from "@/lib/cwl-depts";
@@ -180,6 +181,8 @@ function AccountGroup({
   onSaveEntry,
   onPegarBloque,
   onToggleMoneda,
+  onSetDriver,
+  refIngreso,
   onAddLines,
   saving,
   addingLines,
@@ -195,6 +198,11 @@ function AccountGroup({
    *  doce viajes y doce recargas. */
   onPegarBloque: (porLinea: { entry: OpexEntry; meses: Record<string, number> }[]) => void;
   onToggleMoneda: (entry: OpexEntry) => void;
+  /** Prende o apaga el driver de una línea, o le cambia el % / la línea base. */
+  onSetDriver: (entry: OpexEntry, cambios: Record<string, unknown>) => void;
+  /** Ingreso por mes, para mostrar la base del driver. Sin esto el % es un
+   *  número que hay que creer (owner, 2026-12-02). */
+  refIngreso?: Record<number, CostRevenueRef>;
   onAddLines: (acct: OpexAccount) => void;
   saving: string | null;
   addingLines: string | null;   // account_code currently being extended
@@ -281,7 +289,7 @@ function AccountGroup({
       </tr>
 
       {/* Detail lines */}
-      {expanded && acct.lines.map((line, li) => (
+      {expanded && acct.lines.map((line, li) => ([
         <tr key={line.id} style={{ opacity: saving === line.id ? 0.6 : 1 }}>
           <td style={{
             color: "var(--text-secondary)", fontSize: 10,
@@ -307,6 +315,50 @@ function AccountGroup({
               }}>
               {(line.currency ?? "USD") === "CRC" ? "₡ CRC" : "$ USD"}
             </button>
+            {/* Driver: la línea deja de digitarse y pasa a ser un % de una
+                línea de ingreso. Owner, 2026-12-02, sobre la 7716 Fees
+                Madresal: «su saldo es 3% del ingreso de madresal». */}
+            <button
+              onClick={() => onSetDriver(line, (line.calc_mode ?? "MANUAL") === "DRIVER"
+                ? { calc_mode: "MANUAL" }
+                : { calc_mode: "DRIVER", driver_type: "REVENUE_LINE",
+                    revenue_line_ref: line.revenue_line_ref || "CLUB",
+                    driver_pct_or_rate: line.driver_pct_or_rate || "0.03" })}
+              title={(line.calc_mode ?? "MANUAL") === "DRIVER"
+                ? "Esta línea se calcula sola. Click para volver a digitarla."
+                : "Convertirla en un % de una línea de ingreso"}
+              style={{
+                marginLeft: 4, padding: "1px 5px", borderRadius: 3, cursor: "pointer",
+                fontSize: 9.5, fontWeight: 700, letterSpacing: 0.3,
+                background: (line.calc_mode ?? "MANUAL") === "DRIVER"
+                  ? "var(--brand)" : "transparent",
+                color: (line.calc_mode ?? "MANUAL") === "DRIVER"
+                  ? "#fff" : "var(--text-disabled)",
+                border: "1px solid var(--border-medium)",
+              }}>fx</button>
+            {(line.calc_mode ?? "MANUAL") === "DRIVER" && (
+              <span style={{ marginLeft: 6, display: "inline-flex", gap: 4, alignItems: "center" }}>
+                <input
+                  type="number" step="0.01"
+                  defaultValue={(parseFloat(line.driver_pct_or_rate ?? "0") * 100).toFixed(2)}
+                  onBlur={e => onSetDriver(line, {
+                    driver_pct_or_rate: String(Number(e.target.value) / 100) })}
+                  style={{ width: 52, fontSize: 10, textAlign: "right",
+                           background: "var(--bg-input)", color: "var(--text-primary)",
+                           border: "1px solid var(--border-medium)", borderRadius: 3 }} />
+                <span style={{ fontSize: 10, color: "var(--text-secondary)" }}>% de</span>
+                <select
+                  value={line.revenue_line_ref || "CLUB"}
+                  onChange={e => onSetDriver(line, { revenue_line_ref: e.target.value })}
+                  style={{ fontSize: 10, background: "var(--bg-input)",
+                           color: "var(--text-primary)",
+                           border: "1px solid var(--border-medium)", borderRadius: 3 }}>
+                  {["CLUB", "ROOMS", "FOOD", "BEVERAGE", "ACTIVITIES", "TRANSPORT",
+                    "SPA", "RETAIL", "INNOCEANA", "SUSTAINABILITY"].map(o =>
+                    <option key={o} value={o}>{o}</option>)}
+                </select>
+              </span>
+            )}
           </td>
           {MONTH_KEYS.map((mk, mi) => (
             (line.currency ?? "USD") === "CRC" ? (
@@ -339,8 +391,31 @@ function AccountGroup({
               </span>
             ) : fmtUsd(line.annual_total)}
           </td>
-        </tr>
-      ))}
+        </tr>,
+        // La BASE del driver, mes a mes. Owner, 2026-12-02: «ocupo que el
+        // ingreso aparezca para cada mes y así poder validar que la fórmula
+        // funciona». Read-only: es el ingreso, no se edita desde acá.
+        (line.calc_mode ?? "MANUAL") === "DRIVER" && refIngreso ? (
+          <tr key={line.id + "-base"} style={{ background: "var(--bg-base)" }}>
+            <td />
+            <td style={{ color: "var(--text-secondary)", fontSize: 10, fontStyle: "italic" }}>
+              base · ingreso {line.revenue_line_ref || "CLUB"}
+            </td>
+            {MONTH_KEYS.map((mk, mi) => {
+              const r = refIngreso[mi + 1] as unknown as Record<string, string> | undefined;
+              const base = parseFloat(r?.[(line.revenue_line_ref || "CLUB").toLowerCase()] ?? "0");
+              return (
+                <td key={mk} className="mono" style={{
+                  textAlign: "right", fontSize: 10, color: "var(--text-disabled)",
+                }} title={`× ${(parseFloat(line.driver_pct_or_rate ?? "0") * 100).toFixed(2)}% = ${fmtUsdTxt(String(base * parseFloat(line.driver_pct_or_rate ?? "0")))}`}>
+                  {base ? fmtUsd(String(base)) : "—"}
+                </td>
+              );
+            })}
+            <td />
+          </tr>
+        ) : null,
+      ])).flat()}
     </>
   );
 }
@@ -587,6 +662,22 @@ export default function OpexCheckbookPage() {
     }
   }
 
+
+  /** Prende, apaga o ajusta el driver de una línea.
+   *
+   *  Owner, 2026-12-02, sobre la 7716 Fees Madresal: «su saldo es 3% del
+   *  ingreso de madresal». Al prenderlo el monto deja de digitarse: lo
+   *  reescribe el recálculo desde el ingreso. Por eso hay que recalcular para
+   *  verlo — acá solo se declara la regla. */
+  async function handleSetDriver(entry: OpexEntry, cambios: Record<string, unknown>) {
+    if (!scenarioId) return;
+    setSaving(entry.id);
+    try {
+      aplicarLineas([await updateOpexEntry(scenarioId, entry.id, cambios)]);
+    } finally {
+      setSaving(null);
+    }
+  }
 
   async function handleAddLines(acct: OpexAccount) {
     if (!scenarioId || !selectedDept) return;
@@ -908,6 +999,8 @@ export default function OpexCheckbookPage() {
                   onSaveEntry={handleSaveEntry}
                   onPegarBloque={handlePegarBloque}
                   onToggleMoneda={handleToggleMoneda}
+                  onSetDriver={handleSetDriver}
+                  refIngreso={checkbook?.revenue_reference}
                   onAddLines={handleAddLines}
                   saving={saving}
                   addingLines={addingLines}

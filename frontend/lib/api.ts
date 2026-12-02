@@ -1701,7 +1701,10 @@ export async function getFteReport(scenarioId: string): Promise<FteReportRow[]> 
 export type CalcMode = "MANUAL" | "DRIVER";
 export type DriverType = "REVENUE_LINE" | "OCC_ROOMS" | "GUESTS" | "AVAIL_ROOMS" | "KILOS" | "";
 export type RevenueLine = "ROOMS" | "FOOD" | "BEVERAGE" | "ACTIVITIES" | "TRANSPORT"
-  | "INNOCEANA" | "RETAIL" | "SPA" | "SUSTAINABILITY" | "";
+  | "INNOCEANA" | "RETAIL" | "SPA" | "SUSTAINABILITY"
+  // CLUB = cuota + actividad + visitantes, igual que REV_CLUB en el P&L.
+  // Lo pidió el fee del 3% de Madresal (cuenta 7716, depto 260).
+  | "CLUB" | "";
 
 export interface CostEntry {
   id: string;
@@ -1729,7 +1732,9 @@ export interface CostRevenueRef {
   rooms: string; food: string; beverage: string; activities: string;
   transport: string; sustainability: string; innoceana: string;
   retail: string; spa: string; total: string;
-  rooms_occupied: string; guests: string; rooms_available: number;
+  /** Cuota + actividad + visitantes, igual que REV_CLUB en el P&L. */
+  club?: string;
+  rooms_occupied?: string; guests?: string; rooms_available?: number;
 }
 
 /** Costo que le cayó al departamento por reparto (cafetería 0220, lavandería
@@ -1846,6 +1851,12 @@ export interface OpexEntry {
   currency?: string;
   crc_months?: Record<string, string>;
   crc_annual?: string;
+  /** Driver (mig 164): una línea de OPEX puede ser un % de una línea de
+   *  ingreso. 'MANUAL' es el default y el comportamiento de siempre. */
+  calc_mode?: CalcMode;
+  driver_type?: DriverType;
+  driver_pct_or_rate?: string;
+  revenue_line_ref?: RevenueLine;
 }
 
 export interface OpexAccount {
@@ -1864,6 +1875,9 @@ export interface OpexDeptCheckbook {
   dept_annual_total: string;
   allocated?: LineaRepartida[];
   allocated_annual_total?: string;
+  /** Ingreso por mes, solo para mostrar: un % sin su base a la vista es un
+   *  número que hay que creer. Owner, 2026-12-02. */
+  revenue_reference?: Record<number, CostRevenueRef>;
 }
 
 export interface OpexDeptSummaryAccount {

@@ -72,6 +72,40 @@ class OpexEntry(Base):
     crc_nov: Mapped[Decimal] = mapped_column(Numeric(16, 2), default=Decimal("0"))
     crc_dec: Mapped[Decimal] = mapped_column(Numeric(16, 2), default=Decimal("0"))
 
+    # ── Driver: un % de una línea de ingreso (mig 164) ────────────────────────
+    #
+    # Owner, 2026-12-02, sobre la 7716 Fees Madresal: «su saldo es 3% del
+    # ingreso de madresal». Hasta entonces el OPEX era todo digitado.
+    #
+    # Mismos nombres que `cost_entries` a propósito: es UN mecanismo, no dos.
+    # `MANUAL` es el default y el comportamiento de siempre — una fila DRIVER es
+    # la que el recálculo pisa; una MANUAL no se toca nunca.
+    #
+    # ⚠️ Una línea DRIVER no puede estar en colones: el porcentaje se aplica
+    # sobre un ingreso en dólares, así que el resultado es dólares. Si las dos
+    # cosas conviven, el paso de re-expresión en colones del recálculo le pisa
+    # el monto al driver y gana el que corra último.
+    calc_mode: Mapped[str] = mapped_column(String(10), default="MANUAL")
+    driver_type: Mapped[str] = mapped_column(String(20), default="")
+    driver_pct_or_rate: Mapped[Decimal] = mapped_column(Numeric(10, 6),
+                                                        default=Decimal("0"))
+    revenue_line_ref: Mapped[str] = mapped_column(String(20), default="")
+
+    @property
+    def es_driver(self) -> bool:
+        """True si el recálculo debe reescribir sus doce meses."""
+        return (self.calc_mode or "MANUAL").upper() == "DRIVER"
+
+    def get_rate(self, month: int) -> Decimal:
+        """El % o tarifa del mes.
+
+        Existe para que `calculate_cost_amount` —escrito para `CostEntry`—
+        sirva igual acá. En costos la tasa puede variar mes a mes; en OPEX, por
+        ahora, es una sola para los doce. El día que haga falta abrirla, se
+        agregan los `rate_*` y cambia solo este método.
+        """
+        return self.driver_pct_or_rate or Decimal("0")
+
     @property
     def en_colones(self) -> bool:
         return (self.currency or "USD").upper() == "CRC"
