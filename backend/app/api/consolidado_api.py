@@ -78,6 +78,15 @@ async def consolidado_propia(
         mensual = await pl_api._monthly_results(session, escenario)
         anual = pl_api._aggregate(mensual, 12)
 
+        # Socios del Club Madresal por mes (Hotel Consolidation, 2026-12-09: el
+        # owner separa Amarena en Hotel y Club, y las membresías van con el
+        # Club). Los mismos cuatro conteos de Planning › Club Madresal —sale de
+        # `membresias_por_mes`, así que dice lo mismo que esa pantalla—. Son un
+        # conteo, no dinero. Sin meses cargados los campos no se ponen: campos
+        # nuevos, no cambia ninguno de los que ya estaban.
+        from app.api.club_stats_api import membresias_por_mes
+        socios, socios_cargados = await membresias_por_mes(session, escenario.id)
+
         # Se arma por CÓDIGO de línea, no por posición: dos propiedades pueden
         # tener líneas distintas (una sin Spa, otra sin Club) y la suma del que
         # consolida tiene que cuadrar igual.
@@ -120,6 +129,12 @@ async def consolidado_propia(
                 "rooms_available": float((m["kpis"] or {}).get("rooms_available") or 0),
                 "rooms_occupied": float((m["kpis"] or {}).get("rooms_occupied") or 0),
                 "guests": float((m["kpis"] or {}).get("guests") or 0),
+                **({
+                    "club_total": int((socios.get("total") or [0] * 12)[m["month"] - 1] or 0),
+                    "club_condicionados": int((socios.get("condicionados") or [0] * 12)[m["month"] - 1] or 0),
+                    "club_pagando": int((socios.get("pagando") or [0] * 12)[m["month"] - 1] or 0),
+                    "club_acuerdo_pago": int((socios.get("acuerdo_pago") or [0] * 12)[m["month"] - 1] or 0),
+                } if socios_cargados else {}),
             } for m in mensual],
             "lineas": lineas,
             "leido_por": quien,
