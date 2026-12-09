@@ -502,3 +502,34 @@ def test_los_centavos_de_cada_mes_no_se_acumulan_en_el_anio():
     det = {"PROPERTY_INSURANCE": [_meses(*([Decimal("139.1834")] * 12))]}
     pl = {"PROPERTY_INSURANCE": [Decimal("139.1775")] * 12}
     assert gl.lineas_con_detalle_fiel(det, pl) == set()
+
+
+# ── Club Madresal: el ingreso se abre en las cuentas del checkbook ─────────
+
+_CLUB = [("260", "4500", "Ingreso Madresal Club", 20000),
+         ("260", "4501", "Actividad fin de año", 4000),
+         ("260", "4502", "Visitantes", 75)]
+
+
+def test_club_se_abre_en_sus_tres_cuentas_cuando_cuadra_con_el_pl():
+    r = gl.abrir_por_checkbook(Decimal("24075"), _CLUB)
+    assert [(c, v) for _d, c, _n, v in r] == [
+        ("4500", Decimal("20000")), ("4501", Decimal("4000")), ("4502", Decimal("75"))]
+
+
+def test_club_respeta_el_signo_del_pl():
+    r = gl.abrir_por_checkbook(Decimal("-24075"), _CLUB)
+    assert sum(v for *_x, v in r) == Decimal("-24075")
+    assert r[2][3] == Decimal("-75")
+
+
+def test_si_no_cuadra_con_el_pl_no_se_abre_y_va_al_ancla():
+    assert gl.abrir_por_checkbook(Decimal("25000"), _CLUB) is None
+    assert gl.abrir_por_checkbook(Decimal("0"), _CLUB) is None
+    assert gl.abrir_por_checkbook(Decimal("100"), []) is None
+
+
+def test_la_grilla_usa_las_cuentas_del_checkbook():
+    import pathlib
+    src = (pathlib.Path(__file__).parents[1] / "app/api/gl_api.py").read_text(encoding="utf-8")
+    assert "gl.abrir_por_checkbook(" in src and "REVENUE_LINE_ACCOUNT" in src

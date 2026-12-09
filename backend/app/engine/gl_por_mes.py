@@ -218,6 +218,36 @@ def ancla_contable(mapeos: Iterable[dict]) -> dict[str, tuple[str, str, str]]:
     return por_linea
 
 
+def abrir_por_checkbook(monto_linea, partes: Sequence[tuple[str, str, str, object]]
+                        ) -> list[tuple[str, str, str, Decimal]] | None:
+    """Abre el monto de una línea del P&L en las cuentas de sus líneas del checkbook.
+
+    Owner (Amarena), 2026-12-09: el Club Madresal se presupuesta en tres
+    líneas del checkbook —cuota (4500), actividad de fin de año (4501) y
+    visitantes (4502)— que caen todas en REV_CLUB. El ancla mandaba el total a
+    la 4500 y el reporte por cuenta mostraba un bulto donde la contabilidad
+    tiene tres renglones.
+
+    Acá no se inventa reparto: cada línea del checkbook YA es una cuenta
+    (`REVENUE_LINE_ACCOUNT`). Solo se abre si las partes suman exactamente lo
+    que dice el P&L ese mes (con el signo que traiga el P&L); si no cuadran
+    —p. ej. un mes con real, o un escenario que no lee el checkbook— devuelve
+    None y la línea sigue yendo al ancla, como antes. Así la grilla cuadra con
+    el P&L por construcción.
+
+    `partes`: (depto, cuenta, nombre, monto del mes). Devuelve las mismas
+    tuplas con el monto en el signo del P&L.
+    """
+    total = _d(monto_linea)
+    suma = sum((_d(x[3]) for x in partes), Decimal("0"))
+    if not partes or not total:
+        return None
+    for signo in (Decimal("1"), Decimal("-1")):
+        if abs(suma * signo - total) < Decimal("0.01"):
+            return [(d, c, n, _d(v) * signo) for d, c, n, v in partes]
+    return None
+
+
 def es_reparto(account_code: str) -> bool:
     """¿Es una cuenta de reparto conocida? (`49xx`.)"""
     return (account_code or "").strip().startswith(PREFIJO_REPARTO)

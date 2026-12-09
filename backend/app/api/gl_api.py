@@ -55,6 +55,8 @@ from app.models.mapping import AccountMapping
 from app.models.nonop_entry import NonOpEntry
 from app.models.opex_entry import OpexEntry
 from app.models.revenue_account_entry import RevenueAccountEntry
+from app.models.revenue_entry import (REVENUE_LINE_ACCOUNT, REVENUE_LINE_LABELS,
+                                      RevenueEntry)
 from app.models.scenario import Scenario
 
 router = APIRouter()
@@ -319,6 +321,19 @@ async def _filas_propias(db: AsyncSession, esc: Scenario) -> tuple[list[dict], s
              **{m: ZERO for m in gl.MESES}})
         fila[gl.MESES[mes - 1]] += monto
 
+    # Líneas del checkbook que YA son una cuenta (Club Madresal: 4500/4501/4502),
+    # agrupadas por la línea del P&L en la que caen. Ver `gl.abrir_por_checkbook`.
+    partes_cb: dict[str, list[tuple[str, str, str, list[Decimal]]]] = {}
+    for e in (await db.execute(select(RevenueEntry).where(
+            RevenueEntry.scenario_id == esc.id,
+            RevenueEntry.line.in_(list(REVENUE_LINE_ACCOUNT))))).scalars():
+        d_cb, c_cb = REVENUE_LINE_ACCOUNT[e.line]
+        lc = linea_de({"dept_code": d_cb, "account_code": c_cb})
+        if lc:
+            partes_cb.setdefault(lc, []).append(
+                (d_cb, c_cb, REVENUE_LINE_LABELS.get(e.line, ""),
+                 [Decimal(str(e.get_month(m) or 0)) for m in range(1, 13)]))
+
     for mes in range(1, 13):
         for linea in lineas_pl[mes]:
             sec = (secciones.get(linea.line_code) or "").strip().upper()
@@ -329,6 +344,16 @@ async def _filas_propias(db: AsyncSession, esc: Scenario) -> tuple[list[dict], s
                 continue
             dept, cuenta, nombre = destino
             monto = Decimal(str(linea.amount_usd or 0))
+            partes = partes_cb.get(linea.line_code)
+            # Si alguna de esas cuentas trae movimiento real, manda el real (igual que el ancla).
+            if partes and not any((d, c) in con_movimiento_real for d, c, _n, _s in partes):
+                abierto = gl.abrir_por_checkbook(
+                    monto, [(d, c, n, serie[mes - 1]) for d, c, n, serie in partes])
+                if abierto is not None:
+                    for d, c, n, v in abierto:
+                        if v:
+                            asentar(d, c, n, mes, v)
+                    continue
             # Rooms se abre por departamento con la apertura por set de
             # habitaciones (Villas 0115, Residencias 0116): la parte de
             # cada set va a SU depto y el resto queda en el ancla, así que
