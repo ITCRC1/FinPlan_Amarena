@@ -27,9 +27,6 @@ def tabs_dueno(result: dict, indirecto: dict, pl: dict, params: dict, opening: f
     en = (idioma or "es").lower().startswith("en")
     T = (lambda es, e: e) if en else (lambda es, e: es)
     rows = {r.get("key"): r for r in (indirecto.get("rows") or []) if r.get("key")}
-    if "OTH_OTHER" in rows:   # en CWL es el seguro: pago semestral − gasto mensual del P&L
-        rows["OTH_OTHER"] = {**rows["OTH_OTHER"], "label": T("Otros: seguro prepagado (pago semestral − gasto mensual del P&L)",
-                                                              "Other: prepaid insurance (semi-annual payment − monthly P&L expense)")}
     v = lambda k: [float(x or 0) for x in ((rows.get(k) or {}).get("values") or _z())[:12]] + _z(max(0, 12 - len((rows.get(k) or {}).get("values") or [])))
     P = lambda c: [float(x or 0) for x in (pl.get(c) or _z())[:12]]
     res = result.get("resumen") or []
@@ -107,65 +104,73 @@ def tabs_dueno(result: dict, indirecto: dict, pl: dict, params: dict, opening: f
     capf += [r_ini, r_fin]
 
     # ── 3. SUPUESTOS ────────────────────────────────────────────────────────
+    # Solo los parámetros que existen en los criterios de este hotel. La fuente
+    # dice DÓNDE vive el número; las decisiones del owner se documentan en la
+    # hoja de Criterios del Cash Flow.
     p = params or {}
-    g = lambda k, d=0: p.get(k, d) if p.get(k) is not None else d
     S = []
-    def add(grupo, label, valor, tipo, fuente):
+    def add(grupo, label, key, tipo, fuente, valor=None):
+        if valor is None:
+            if p.get(key) is None:
+                return
+            valor = p[key]
         S.append({"grupo": grupo, "label": label, "valor": valor, "tipo": tipo, "fuente": fuente})
     GC, GP, GN, GI, GO = (T("Caja inicial", "Opening cash"), T("Cobros", "Collections"), T("Pagos", "Payments"),
                           T("Impuestos", "Taxes"), T("Inversión y otros", "Investment & other"))
-    add(GC, T("Caja inicial del año", "Opening cash for the year"), opening, "usd",
-        T("Cierre de diciembre del año anterior: balance real del último mes cerrado + proyección de los meses que faltan (Forecast vigente).",
-          "Prior-year December close: actual balance of the last closed month + projection of the remaining months (current Forecast)."))
-    add(GP, T("Factor bruto del depósito", "Deposit gross-up factor"), g("dep_gross_factor", 1), "x",
-        T("Depósito bruto ÷ revenue neto. Medido en Opera (deposit ledger 2026): el depósito incluye IVA y servicio.",
-          "Gross deposit ÷ net revenue. Measured in Opera (2026 deposit ledger): deposits include VAT and service."))
-    add(GP, T("Depósito del mismo mes (% del revenue)", "Same-month deposit (% of revenue)"), g("dep_same_month"), "pct",
-        T("Reservas que pagan en el mismo mes de la estadía (estudio Opera 2026).", "Bookings paid in the stay month (Opera 2026 study)."))
-    add(GP, T("Retención de depósitos", "Deposit holdback"), g("retention"), "pct",
-        T("Parte del depósito que retiene el procesador y libera el mes siguiente. 0% según el estudio de Opera.",
-          "Share held by the processor and released next month. 0% per the Opera study."))
-    add(GP, T("% del cobro con tarjeta", "% collected by card"), g("card_pct"), "pct",
-        T("Opera 2026: cobros con tarjeta (incl. BAC Compra Click) ÷ cobros totales.", "Opera 2026: card collections (incl. BAC Compra Click) ÷ total collections."))
-    add(GP, T("Retención de IVA en tarjeta", "Card VAT withholding"), g("card_iva_ret"), "pct",
+    CR = T("Criterios del Cash Flow.", "Cash Flow criteria.")
+    add(GC, T("Caja inicial del año", "Opening cash for the year"), None, "usd",
+        T("Saldo de caja de apertura del escenario (Cash Flow Budget): cierre del año anterior.",
+          "Scenario opening cash (Cash Flow Budget): prior-year close."), valor=opening)
+    add(GP, T("Factor bruto del depósito", "Deposit gross-up factor"), "dep_gross_factor", "x",
+        T("Depósito bruto ÷ revenue neto (el depósito incluye IVA y servicio). ", "Gross deposit ÷ net revenue (deposits include VAT and service). ") + CR)
+    add(GP, T("Depósito del mismo mes (% del revenue)", "Same-month deposit (% of revenue)"), "dep_same_month", "pct",
+        T("Reservas que pagan en el mismo mes de la estadía. ", "Bookings paid in the stay month. ") + CR)
+    add(GP, T("Retención de depósitos", "Deposit holdback"), "retention", "pct",
+        T("Parte del depósito que retiene el procesador y libera el mes siguiente. ", "Share held by the processor and released next month. ") + CR)
+    add(GP, T("Ventas a crédito (% cobrado el mes siguiente)", "Credit sales (% collected next month)"), "credit_pct", "pct", CR)
+    add(GP, T("% del cobro con tarjeta", "% collected by card"), "card_pct", "pct",
+        T("Cobros con tarjeta ÷ cobros totales. ", "Card collections ÷ total collections. ") + CR)
+    add(GP, T("Retención de IVA en tarjeta", "Card VAT withholding"), "card_iva_ret", "pct",
         T("El adquirente retiene IVA sobre lo cobrado con tarjeta; es crédito fiscal (tab Impuestos).",
           "The acquirer withholds VAT on card collections; it is a tax credit (Taxes tab)."))
-    add(GP, T("Retención de renta en tarjeta", "Card income-tax withholding"), g("card_renta_ret"), "pct",
+    add(GP, T("Retención de renta en tarjeta", "Card income-tax withholding"), "card_renta_ret", "pct",
         T("Retención de renta del adquirente; es anticipo del impuesto de renta.", "Acquirer income-tax withholding; an advance on income tax."))
-    add(GP, T("Servicio 10% A&B", "10% F&B service charge"), g("service_rate"), "pct",
+    add(GP, T("Servicio 10% A&B", "10% F&B service charge"), "service_rate", "pct",
         T("Ley: 10% sobre alimentos y bebidas, se cobra al huésped y se paga a los empleados.", "By law: 10% on F&B, charged to guests and paid to staff."))
-    add(GP, T("Matriz de cobro", "Collection matrix"), T("ver tabla abajo", "see table below"), "txt",
-        T("% del revenue de cada mes de estadía según cuándo se cobra (estudio de depósitos Opera 2026 + reglas del owner).",
-          "% of each stay month's revenue by when it is collected (Opera 2026 deposit study + owner rules)."))
-    add(GN, T("Proveedores pagados el mismo mes", "Suppliers paid in the same month"), g("ap_same_pct"), "pct",
-        T("El resto se paga el mes siguiente (criterio del modelo 2026).", "The rest is paid next month (2026 model criterion)."))
-    add(GN, T("Factura de planilla pagada el mes siguiente", "Payroll invoice paid next month"), g("payroll_next_pct", 1), "pct",
-        T("Owner 12-dic-2026: la factura de payroll se paga 100% el mes siguiente.", "Owner 12-Dec-2026: the payroll invoice is paid 100% next month."))
-    add(GN, T("Management fee", "Management fee"), g("honorarios_pct"), "pct",
-        T("3% del revenue (mínimo según contrato); se paga 100% el mes siguiente (owner 13-dic-2026).",
-          "3% of revenue (contract minimum applies); paid 100% next month (owner 13-Dec-2026)."))
-    add(GN, T("Rezago del pago del servicio 10%", "10% service payout lag"), g("service_lag", 1), "int",
+    if p.get("timing_matrix"):
+        add(GP, T("Matriz de cobro", "Collection matrix"), None, "txt",
+            T("% del revenue de cada mes de estadía según cuándo se cobra. ", "% of each stay month's revenue by when it is collected. ") + CR,
+            valor=T("ver tabla abajo", "see table below"))
+    add(GN, T("Proveedores pagados el mismo mes", "Suppliers paid in the same month"), "ap_same_pct", "pct",
+        T("El resto se paga el mes siguiente. ", "The rest is paid next month. ") + CR)
+    add(GN, T("Factura de planilla pagada el mes siguiente", "Payroll invoice paid next month"), "payroll_next_pct", "pct", CR)
+    add(GN, T("Honorarios de administración (% del revenue)", "Management fee (% of revenue)"), "honorarios_pct", "pct",
+        T("Según contrato de administración; se paga el mes siguiente.", "Per management agreement; paid next month."))
+    add(GN, T("Rezago del pago del servicio 10%", "10% service payout lag"), "service_lag", "int",
         T("Meses entre el cobro al huésped y el pago a los empleados.", "Months between collection from guests and payout to staff."))
-    add(GN, T("Mes de pago del aguinaldo", "Christmas bonus (aguinaldo) pay month"), g("aguinaldo_pay_month", 12), "int",
-        T("Diciembre: paga el período dic del año anterior a nov. Se provisiona cada mes en el P&L.",
-          "December: covers Dec of the prior year to Nov. Accrued monthly in the P&L."))
-    add(GN, T("CCSS patronal", "Employer social security (CCSS)"), g("ccss_rate"), "pct", T("Tasa legal vigente.", "Current statutory rate."))
-    add(GN, T("CCSS obrera (se retiene al empleado)", "Employee social security (withheld)"), g("ccss_obrera_rate"), "pct", T("Tasa legal vigente.", "Current statutory rate."))
-    add(GN, T("Seguro: pago cada N meses", "Insurance: paid every N months"), g("seguro_pago_meses", 6), "int",
-        T("Owner 13-dic-2026: prepago semestral; el gasto mensual va en el P&L y la caja sale en el mes de pago.",
-          "Owner 13-Dec-2026: paid semi-annually; monthly expense in the P&L, cash leaves in the pay month."))
-    add(GI, T("Tasa de IVA", "VAT rate"), g("iva_rate"), "pct",
-        T("13% general. El IVA de ventas menos el de compras y las retenciones se remite el mes siguiente; si da a favor, se arrastra.",
-          "13% standard. Sales VAT less purchase VAT and withholdings is remitted next month; credits carry forward."))
-    add(GI, T("Tasa de impuesto de renta", "Income tax rate"), g("renta_tasa"), "pct",
+    add(GN, T("Mes de pago del aguinaldo", "Christmas bonus (aguinaldo) pay month"), "aguinaldo_pay_month", "int",
+        T("Diciembre: paga dic del año anterior a nov. Se provisiona cada mes en el P&L.", "December: covers Dec of the prior year to Nov. Accrued monthly in the P&L."))
+    add(GN, T("CCSS patronal", "Employer social security (CCSS)"), "ccss_rate", "pct", T("Tasa legal vigente.", "Current statutory rate."))
+    add(GN, T("CCSS obrera (se retiene al empleado)", "Employee social security (withheld)"), "ccss_obrera_rate", "pct", T("Tasa legal vigente.", "Current statutory rate."))
+    add(GN, T("Seguro: pago cada N meses", "Insurance: paid every N months"), "seguro_pago_meses", "int",
+        T("El gasto mensual va en el P&L; la caja sale en el mes de pago. ", "Monthly expense in the P&L; cash leaves in the pay month. ") + CR)
+    if isinstance(p.get("seguros_pay_months"), list) and p.get("seguros_pay_months"):
+        add(GN, T("Seguros: meses de pago", "Insurance: payment months"), None, "txt",
+            T("El gasto mensual va en el P&L; la caja sale en esos meses.", "Monthly expense in the P&L; cash leaves in those months."),
+            valor=", ".join(str(x) for x in p["seguros_pay_months"]))
+    add(GI, T("Tasa de IVA", "VAT rate"), "iva_rate", "pct",
+        T("IVA de ventas − IVA de compras − retenciones; se remite el mes siguiente y el crédito se arrastra.",
+          "Sales VAT − purchase VAT − withholdings; remitted next month, credits carry forward."))
+    add(GI, T("Tasa de impuesto de renta", "Income tax rate"), "renta_tasa", "pct",
         T("Se devenga en el P&L; la caja sale solo cuando se liquida.", "Accrued in the P&L; cash leaves only on settlement."))
-    add(GI, T("Impuesto de renta pagado en el año", "Income tax paid in the year"), g("renta_pago_manual"), "usd",
-        T("Owner 13-dic-2026: 0 porque 2026 cierra en pérdida.", "Owner 13-Dec-2026: 0 because 2026 closes at a loss."))
-    add(GO, T("Capex: reserva de reposición", "Capex: replacement reserve"), sum(cap), "usd",
-        T("4% del revenue (reserva de capital del P&L) + proyectos aprobados, nuevos y pequeños cargados en el Cash Flow Budget.",
-          "4% of revenue (P&L capital reserve) + approved, new and small projects entered in the Cash Flow Budget."))
-    add(GO, T("Préstamos, distribuciones y ajustes", "Loans, distributions and adjustments"), sum(abs(x) for x in man_tot), "usd",
-        T("Solo lo que se carga a mano en el Resumen (tab Capex y financiamiento).", "Only what is entered by hand in the Summary (Capex & financing tab)."))
+    add(GI, T("Impuesto de renta pagado en el año (manual)", "Income tax paid in the year (manual)"), "renta_pago_manual", "usd",
+        T("Monto que se carga en el tab Impuestos → Renta.", "Amount entered in Taxes → Income tax."))
+    add(GO, T("Capex del año", "Capex for the year"), None, "usd",
+        T("Reserva de capital del P&L + proyectos cargados en el Cash Flow Budget (tab Capex y financiamiento).",
+          "P&L capital reserve + projects entered in the Cash Flow Budget (Capex & financing tab)."), valor=sum(capex))
+    add(GO, T("Préstamos, distribuciones y ajustes", "Loans, distributions and adjustments"), None, "usd",
+        T("Solo lo que se carga a mano en el Resumen (tab Capex y financiamiento).", "Only what is entered by hand in the Summary (Capex & financing tab)."),
+        valor=sum(abs(x) for x in man_tot))
     tm = p.get("timing_matrix") or []
     matriz = {"columnas": [T("4 meses antes", "4 months before"), T("3 meses antes", "3 months before"), T("2 meses antes", "2 months before"),
                            T("1 mes antes", "1 month before"), T("Mismo mes", "Same month"), T("Mes siguiente (crédito)", "Next month (credit)")],
