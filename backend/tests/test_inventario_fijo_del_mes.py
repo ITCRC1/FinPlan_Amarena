@@ -296,10 +296,13 @@ def test_la_tarifa_promedio_del_periodo_se_recalcula_y_no_se_promedia():
     de 202: en Amarena 2026 son $306.83 contra los $286.13 reales.
     """
     src = BLOQUE.read_text(encoding="utf-8")
+    # Desde 501f9b2 toda tasa (ADR, estadía, huéspedes/hab.) declara numerador y
+    # denominador, y el período se recalcula sumando cada uno por separado.
+    assert "tasa: { num: r => r.revenue, den: r => r.nights_occupied }" in src
     i = src.index("if (b.saca === null)")
     bloque = src[i:i + 400]
-    assert 'suma(meses, clave, r => r.revenue)' in bloque
-    assert 'suma(meses, clave, r => r.nights_occupied)' in bloque
+    assert "suma(meses, clave, b.tasa.num)" in bloque
+    assert "suma(meses, clave, b.tasa.den)" in bloque
     assert "/ meses.length" not in src, "se promedia en vez de recalcular"
 
 
@@ -358,8 +361,12 @@ def test_las_tarjetas_no_se_estiran_ni_recortan_la_primera_fila():
     quitan las dos cosas: cada tarjeta mide lo que su contenido.
     """
     src = BLOQUE.read_text(encoding="utf-8")
-    assert 'alignItems: "start"' in src
+    # Owner 2026-10-06 (501f9b2): las tarjetas de una fila se estiran a la misma
+    # altura para quedar alineadas; ya no recortan porque no hay overflow:hidden
+    # y la tarjeta es una columna flex que crece con su contenido.
+    assert 'alignItems: "stretch"' in src
     i = src.index('key={b.clave} style={{ border:')
+    assert 'flexDirection: "column"' in src[i:i + 300]
     assert 'overflow: "hidden"' not in src[i:i + 300], \
         "la tarjeta sigue recortando su contenido"
 

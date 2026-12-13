@@ -94,13 +94,21 @@ def test_la_semilla_obliga_a_declarar_el_destino():
         datos = json.loads(archivo.read_text(encoding="utf-8"))["canales"]
         faltan = [c["code"] for c in datos if not str(c.get("rueda_a", "")).strip()]
         assert not faltan, f"{archivo.parent.name}: sin `rueda_a` en la semilla: {faltan}"
-        # Y el mapeo tiene que ser el mismo que resolvía el diccionario, para que
-        # la migración no haya movido un número.
+        # Destinos válidos: los cinco cubos de comisión (c43a36f, owner
+        # 2026-10-06, sumó CRC y GROUPS a TA/OTA/DIRECT).
+        validos = {"TA", "OTA", "DIRECT", "CRC", "GROUPS"}
         for c in datos:
-            esperado = mx.ENTRADA_A_COMISION.get(c.get("entrada", "") or "", "DIRECT")
-            assert c["rueda_a"] == esperado, (
-                f"{archivo.parent.name}/{c['code']} cambió de destino: "
-                f"{esperado} -> {c['rueda_a']}")
+            assert c["rueda_a"] in validos, (
+                f"{archivo.parent.name}/{c['code']}: destino desconocido {c['rueda_a']}")
+            # Un canal que viene de una ENTRADA del PMS tiene que seguir cayendo
+            # donde la resolvía el diccionario: si no, la migración movió un
+            # número. Los canales sin entrada (CRC, grupos) eligen su cubo.
+            entrada = (c.get("entrada") or "").strip()
+            if entrada:
+                esperado = mx.ENTRADA_A_COMISION.get(entrada, "DIRECT")
+                assert c["rueda_a"] == esperado, (
+                    f"{archivo.parent.name}/{c['code']} cambió de destino: "
+                    f"{esperado} -> {c['rueda_a']}")
 
 
 # ─── Antes de clonar: las dos guardas que salieron de la auditoria ──────────

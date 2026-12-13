@@ -25,7 +25,7 @@ import { useTranslations } from "next-intl";
 import {
   getScenarios, getPLCompare, getGastoPorClase, getCashflowBudget, getFbDetalle, getIngresoDetalle,
   bajarResumenEjecutivo,
-  getAuditoria, getPLDetail, getComentariosPL, guardarComentarioPL,
+  getAuditoria, getPLDetail, getPLUsali, getComentariosPL, guardarComentarioPL,
   getAnioRoomStats,
   getMembresias,
   getDetalleDeCelda,
@@ -2153,6 +2153,50 @@ export default function MonthEndPLPage() {
         ],
         filas: formatoFilas,
       }];
+    },
+    // ── P&L USALI: el resumen reagrupado y el detalle por cuenta ──────────
+    //
+    // ⚠️ Los mismos datos que el sub-tab (`getPLUsali`, ámbito consolidado como
+    // abre la pantalla). Dos cuadros: el resumen con la cascada, y el detalle
+    // de cada departamento con sus cuentas — es lo que el owner arma para los
+    // dueños (2026-10-23).
+    usali: async () => {
+      const id = ranuras[varA];
+      if (!id) return [];
+      const d = await getPLUsali(id, mes, "consolidado");
+      const sub = `${d.escenario} · ${mes ? MESES[mes - 1] + " " : ""}${d.year} · USD`;
+      const cols = [
+        { label: "Concepto", ancho: 48, formato: "texto" as const },
+        { label: "Monto", ancho: 18, formato: "usd2" as const },
+        { label: "% del ingreso", ancho: 14, formato: "pct" as const },
+      ];
+      const resumen: FilaCuadro[] = [];
+      for (const k of ["ingresos", "gastos_dept", "utilidad_dept", "no_distribuidos"]) {
+        const b = d.resumen[k];
+        if (!b) continue;
+        resumen.push({ label: b.titulo, es_total: true, valores: [null, null] });
+        b.filas.forEach(f => resumen.push({ label: f.rotulo, nivel: 1, valores: [f.monto, f.pct] }));
+        resumen.push({ label: `TOTAL ${b.titulo}`, es_total: true, valores: [b.total, b.pct] });
+      }
+      d.cascada.forEach(c => resumen.push({
+        label: c.rotulo, es_total: c.rotulo === c.rotulo.toUpperCase(),
+        nivel: c.rotulo === c.rotulo.toUpperCase() ? 0 : 1, valores: [c.monto, c.pct] }));
+      const detalle: FilaCuadro[] = [];
+      for (const dep of d.departamentos) {
+        detalle.push({ label: `${dep.dept_code} · ${dep.dept_name}`, es_total: true,
+                       valores: [dep.ingreso ? dep.utilidad : dep.gasto, null] });
+        for (const sc of dep.secciones) {
+          detalle.push({ label: "  " + sc.titulo, es_total: true, valores: [null, null] });
+          sc.filas.forEach(f => detalle.push({
+            label: `    ${f.cuenta} ${f.nombre || "—"}`, nivel: 1, valores: [f.monto, f.pct] }));
+          detalle.push({ label: `  Total ${sc.titulo.toLowerCase()}`, es_total: true,
+                         valores: [sc.total, sc.pct] });
+        }
+      }
+      return [
+        { titulo: `${t("tab_usali")} — Resumen`, subtitulo: sub, columnas: cols, filas: resumen },
+        { titulo: `${t("tab_usali")} — Detalle por departamento`, subtitulo: sub, columnas: cols, filas: detalle },
+      ];
     },
     revdet: async () => {
       const ids = [ranuras[varA], ranuras[varB]].filter(Boolean);
