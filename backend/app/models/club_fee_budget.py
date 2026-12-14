@@ -56,6 +56,14 @@ class ClubFeeBudget(Base):
     actividad_usd: Mapped[Decimal] = mapped_column(Numeric(14, 4), default=Decimal("0"))
     visitantes_usd: Mapped[Decimal] = mapped_column(Numeric(14, 4), default=Decimal("0"))
     base: Mapped[str] = mapped_column(String(20), default="pagando")
+    #: Cuántos socios pagan el precio general. `None` = se calcula
+    #: (`socios(base) − Σ tramos`), que es el comportamiento por defecto.
+    #:
+    #: Owner, 2026-12-14: *«debe dejar editarlo»*. Le advertí que escribirlo a
+    #: mano permite que el reparto se despegue del padrón; lo pidió igual, así
+    #: que se guarda — y cuando no cuadra, la pantalla lo dice en vez de
+    #: corregirlo sola. Vacío vuelve a calcularlo.
+    resto_socios: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
 
     def __repr__(self) -> str:
         return f"<ClubFeeBudget m{self.month} ${self.price_usd} base={self.base}>"

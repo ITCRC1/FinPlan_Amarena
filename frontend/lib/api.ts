@@ -2719,6 +2719,10 @@ export interface ClubFeeFila {
   tramos_socios: number; resto_socios: number; resto_monto: number;
   /** Cuántos socios se pasan del padrón. Distinto de cero = error de carga. */
   sobran: number;
+  /** `true` = el resto lo escribió alguien; `false` = lo calculó el sistema. */
+  resto_escrito: boolean;
+  /** `Σ tramos + resto − padrón`. Distinto de cero = el reparto no cuadra. */
+  descuadre: number;
   /** Las tres fuentes por separado: la cuota (4500, del driver), la actividad de
    *  fin de año (4501) y los visitantes (4502). `ingreso` es la suma. */
   cuotas: number; actividad: number; visitantes: number; ingreso: number;
@@ -2738,6 +2742,8 @@ export interface ClubFee {
   total: number; totales: Record<string, number>; nota: string;
   /** Meses donde los tramos se pasan del padrón de socios. */
   meses_con_sobrantes: number[];
+  /** Meses donde `Σ tramos + resto` no da el padrón. */
+  meses_descuadrados: number[];
 }
 /** Abre en CERO las cuentas que el catálogo le da a un departamento, para poder
  *  empezar a presupuestarlo. No mueve el P&L y no pisa lo que ya existe. */
@@ -2759,7 +2765,8 @@ export async function getClubFee(scenarioId: string): Promise<ClubFee> {
 export async function saveClubFee(
   scenarioId: string, base: string,
   meses: { month: number; precio: number; actividad: number; visitantes: number;
-           tramos?: { orden: number; nombre: string; socios: number; precio: number }[] }[],
+           tramos?: { orden: number; nombre: string; socios: number; precio: number }[];
+           resto_socios?: number | null }[],
 ): Promise<ClubFee> {
   return api.put<ClubFee>(`/scenarios/${scenarioId}/club-fee/`, { base, meses });
 }

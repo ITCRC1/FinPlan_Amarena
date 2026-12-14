@@ -303,9 +303,16 @@ async def _driver_filas(db: AsyncSession, scenario_id: str) -> tuple[list[dict],
                    "monto": round(float(tr.socios) * float(tr.price_usd), 2)}
                   for tr in tramos_db.get(m, [])]
         en_tramos = sum(t["socios"] for t in tramos)
-        resto = n - en_tramos
+        # Owner, 2026-12-14: «debe dejar editarlo». Escrito manda; vacío calcula.
+        escrito = c.resto_socios if c is not None else None
+        resto = float(escrito) if escrito is not None else (n - en_tramos)
         sobran = round(-resto, 2) if resto < 0 else 0.0
         resto = max(0.0, resto)
+        # ⚠️ Con el resto escrito a mano, el reparto PUEDE no cuadrar contra el
+        # padrón. No se corrige: la diferencia sale en `descuadre` y la pantalla
+        # la muestra. Corregirla sola sería decidir en lugar del usuario, y
+        # esconderla sería el modo de falla que no avisa.
+        descuadre = round(en_tramos + resto - n, 2)
         cuota = resto * precio + sum(t["monto"] for t in tramos)
 
         filas.append({
@@ -317,6 +324,8 @@ async def _driver_filas(db: AsyncSession, scenario_id: str) -> tuple[list[dict],
             # ⚠️ «sobran» = hay más socios con excepción que socios pagando. Es
             # un error de carga y viaja hasta la pantalla a propósito.
             "sobran": sobran,
+            "resto_escrito": escrito is not None,
+            "descuadre": descuadre,
             "cuotas": round(cuota, 2),
             "actividad": round(actividad, 2),
             "visitantes": round(visitantes, 2),
@@ -353,6 +362,9 @@ async def leer_cuota(scenario_id: str, db: AsyncSession = Depends(get_db),
         # Meses donde los tramos se pasan del padrón. Va en la respuesta para
         # que la pantalla no tenga que recalcularlo ni pueda olvidarse de él.
         "meses_con_sobrantes": [f["month"] for f in filas if f["sobran"]],
+        # Meses donde `Σ tramos + resto` no da el padrón. Solo puede pasar con
+        # el resto escrito a mano; va en la respuesta para que no se pierda.
+        "meses_descuadrados": [f["month"] for f in filas if f["descuadre"]],
         "totales": {k: round(sum(v), 2) for k, v in _montos_por_linea(filas).items()},
         # Las tres líneas con su cuenta y su nombre, como las lleva el catálogo.
         # Van en la respuesta para que la pantalla no se invente los rótulos.
@@ -386,6 +398,8 @@ class CuotaMesIn(BaseModel):
     visitantes: float = 0
     #: Vacío = todos pagan el precio general, que es como venía siendo.
     tramos: list[TramoIn] = []
+    #: `None` = calculado (`socios(base) − Σ tramos`). Un número lo fija a mano.
+    resto_socios: float | None = None
 
 
 class CuotaIn(BaseModel):
@@ -423,6 +437,8 @@ async def guardar_cuota(
         fila.actividad_usd = Decimal(str(m.actividad))
         fila.visitantes_usd = Decimal(str(m.visitantes))
         fila.base = body.base
+        fila.resto_socios = (None if m.resto_socios is None
+                             else Decimal(str(max(0.0, m.resto_socios))))
 
         # Los tramos del mes se REEMPLAZAN enteros, igual que el resto de esta
         # pantalla: mandar la lista corta borra lo que falte. Es lo que hace que

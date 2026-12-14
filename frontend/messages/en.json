@@ -2617,7 +2617,10 @@
     "tierRest": "Members at the general fee",
     "tierRemove": "Remove this tier",
     "calculated": "(computed)",
-    "tiersOverflow": "The tiers hold more members than the ones who pay in {meses}. A tier splits the roster, it does not grow it: check the member count or the tiers. Meanwhile those months only bill the tiers."
+    "tiersOverflow": "The tiers hold more members than the ones who pay in {meses}. A tier splits the roster, it does not grow it: check the member count or the tiers. Meanwhile those months only bill the tiers.",
+    "tierRestPrice": "general price (USD)",
+    "typed": "(typed)",
+    "tiersMismatch": "In {meses} the split does not match the roster: the tiers plus the members at the general price do not add up to the paying members. I am not fixing it on my own — check the count, or clear the rest cell to have it computed."
   },
   "breakEven": {
     "adrMax": "ADR max",

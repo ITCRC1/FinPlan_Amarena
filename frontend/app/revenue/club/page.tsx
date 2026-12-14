@@ -135,6 +135,9 @@ export default function ClubPage() {
   const [actividad, setActividad] = useState<string[]>(Array(12).fill(""));   // 4501
   const [visitantes, setVisitantes] = useState<string[]>(Array(12).fill("")); // 4502
   const [tramos, setTramos] = useState<TramoUI[]>([]);
+  /** Los socios al precio general. Vacío = lo calcula el sistema; escrito manda.
+   *  Owner, 2026-12-14: «debe dejar editarlo». */
+  const [restoMan, setRestoMan] = useState<string[]>(Array(12).fill(""));
   const [base, setBase] = useState("pagando");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -174,6 +177,7 @@ export default function ClubPage() {
         socios: d.filas.map(f => { const t = f.tramos.find(x => x.orden === o); return t?.socios ? String(t.socios) : ""; }),
         precio: d.filas.map(f => { const t = f.tramos.find(x => x.orden === o); return t?.precio ? String(t.precio) : ""; }),
       })));
+      setRestoMan(d.filas.map(f => (f.resto_escrito ? String(f.resto_socios) : "")));
     } catch (e) { setError(e instanceof Error ? e.message : "Error"); setFee(null); }
   }, []);
 
@@ -185,7 +189,12 @@ export default function ClubPage() {
    *  ⚠️ `resto` es ARITMÉTICA, nunca una casilla: es lo único que garantiza que
    *  el reparto no se despegue del padrón. */
   const enTramos = (m: number) => tramos.reduce((a, t) => a + num(t.socios[m]), 0);
-  const resto = (m: number) => socios(m) - enTramos(m);
+  /** Escrito manda; vacío se calcula. Es la regla que pidió el owner. */
+  const resto = (m: number) =>
+    (restoMan[m] || "").trim() !== "" ? num(restoMan[m]) : socios(m) - enTramos(m);
+  /** `Σ tramos + resto − padrón`. Solo puede dar ≠ 0 con el resto escrito. */
+  const descuadre = (m: number) => enTramos(m) + Math.max(0, resto(m)) - socios(m);
+  const hayDescuadre = Array.from({ length: 12 }, (_, m) => descuadre(m)).some(v => v !== 0);
   /** Más socios con excepción que socios pagando: error de carga, se muestra. */
   const sobran = (m: number) => (resto(m) < 0 ? -resto(m) : 0);
   const hayFaltante = Array.from({ length: 12 }, (_, m) => sobran(m)).some(v => v > 0);
@@ -227,6 +236,16 @@ export default function ClubPage() {
       for (let j = m + 1; j < 12; j++) { if (!nv[j]) nv[j] = nv[m]; else break; }
       return { ...t, [campo]: nv };
     }));
+  }
+  /** Igual que el precio: se escribe un mes y se copia a los vacíos siguientes.
+   *  Borrar la casilla devuelve el mes al cálculo automático. */
+  function ponerResto(m: number, v: string) {
+    setRestoMan(prev => {
+      const nv = [...prev];
+      nv[m] = v.replace(/[^\d.-]/g, "");
+      for (let i = m + 1; i < 12; i++) { if (!nv[i]) nv[i] = nv[m]; else break; }
+      return nv;
+    });
   }
   const renombrarTramo = (i: number, v: string) =>
     setTramos(prev => prev.map((t, k) => (k === i ? { ...t, nombre: v.slice(0, 60) } : t)));
@@ -305,12 +324,39 @@ export default function ClubPage() {
             orden: i, nombre: t.nombre,
             socios: num(t.socios[m]), precio: num(t.precio[m]),
           })),
+          // null = que lo calcule el backend, igual que la pantalla.
+          resto_socios: (restoMan[m] || "").trim() === "" ? null : num(restoMan[m]),
         })));
       setFee(d);
       setMsg(t("saved"));
     } catch (e) { setError(e instanceof Error ? e.message : tc("error")); }
     finally { setBusy(false); }
   }
+
+  /** El precio que paga el resto del padrón. Se define una vez y se coloca en
+   *  dos lugares distintos según haya tramos o no: sin tramos va arriba, porque
+   *  es «el» precio; con tramos va pegado a su conteo, al final, porque es el
+   *  precio de UN grupo más. */
+  const filaPrecioGeneral = (
+    <tr style={tramos.length ? { background: "rgba(200,162,74,0.04)" } : undefined}>
+      <td style={{ padding: "5px 12px", fontSize: 12.5,
+        borderBottom: "1px solid var(--border-subtle)",
+        paddingLeft: tramos.length ? 42 : 12,
+        color: tramos.length ? "var(--text-secondary)" : undefined }}>
+        {tramos.length ? t("tierRestPrice") : t("feePerMember")}
+      </td>
+      {Array.from({ length: 12 }, (_, m) => (
+        <td key={m} style={{ padding: 2, borderBottom: "1px solid var(--border-subtle)" }}>
+          <input className="fin-input mono" value={precio[m]}
+            onChange={e => ponerPrecio(m, e.target.value)}
+            onPaste={e => manejarPegado(e, b => pegarEnFila(b, m, 12,
+              (j, v) => ponerPrecio(j, String(numeroDeExcel(v)))))}
+            style={{ width: "100%", textAlign: "right", fontSize: 12, padding: "3px 6px" }} />
+        </td>
+      ))}
+      <td style={{ ...tdNum, borderLeft: "1px solid var(--border-medium)" }} />
+    </tr>
+  );
 
   return (
     <div className="pag pag-ancha" style={{ padding: "24px 20px 60px" }}>
@@ -377,6 +423,16 @@ export default function ClubPage() {
 
         {/* Más socios con excepción que socios pagando. No se corrige solo y no
             se esconde: el ingreso del mes queda mal y hay que verlo. */}
+        {hayDescuadre && !hayFaltante && (
+          <div style={{ marginTop: 10, padding: "10px 14px", borderRadius: 8, fontSize: 12.5,
+            background: "rgba(200,162,74,0.10)", border: `1px solid ${GOLD}` }}>
+            {t("tiersMismatch", {
+              meses: Array.from({ length: 12 }, (_, m) => m)
+                .filter(m => descuadre(m) !== 0).map(m => MESES[m]).join(", "),
+            })}
+          </div>
+        )}
+
         {hayFaltante && (
           <div style={{ marginTop: 10, padding: "10px 14px", borderRadius: 8, fontSize: 12.5,
             background: "rgba(239,83,80,0.10)", border: "1px solid var(--negative)" }}>
@@ -409,23 +465,7 @@ export default function ClubPage() {
                 ))}
                 <td style={{ ...tdNum, borderLeft: "1px solid var(--border-medium)" }} />
               </tr>
-              <tr>
-                <td style={{ padding: "5px 12px", fontSize: 12.5, borderBottom: "1px solid var(--border-subtle)" }}>
-                  {/* Con tramos, este precio ya no es «el» precio: es el que
-                      paga el resto del padrón. El rótulo lo dice. */}
-                  {tramos.length ? t("feeGeneral") : t("feePerMember")}
-                </td>
-                {Array.from({ length: 12 }, (_, m) => (
-                  <td key={m} style={{ padding: 2, borderBottom: "1px solid var(--border-subtle)" }}>
-                    <input className="fin-input mono" value={precio[m]}
-                      onChange={e => ponerPrecio(m, e.target.value)}
-                      onPaste={e => manejarPegado(e, b => pegarEnFila(b, m, 12,
-                        (j, v) => ponerPrecio(j, String(numeroDeExcel(v)))))}
-                      style={{ width: "100%", textAlign: "right", fontSize: 12, padding: "3px 6px" }} />
-                  </td>
-                ))}
-                <td style={{ ...tdNum, borderLeft: "1px solid var(--border-medium)" }} />
-              </tr>
+              {tramos.length === 0 && filaPrecioGeneral}
               {/* Los tramos: grupos de socios que pagan distinto del precio
                   general. Dos renglones cada uno —cuántos y a cuánto— porque
                   las dos cosas cambian durante el año. */}
@@ -437,23 +477,37 @@ export default function ClubPage() {
               {/* El resto del padrón, al precio general. ⚠️ Se CALCULA: no es una
                   casilla y no se guarda. Es lo único que garantiza que el
                   reparto no se despegue del conteo de socios. */}
+              {/* El resto del padrón, como un tramo más: PRIMERO cuántos, LUEGO
+                  a cuánto — el mismo par que los tramos de arriba. Antes el
+                  precio general vivía al tope de la tabla, a cuatro renglones
+                  de su conteo, y nadie encontraba de dónde salía el 111. */}
               {tramos.length > 0 && (
                 <tr style={{ background: "rgba(200,162,74,0.04)" }}>
                   <td style={{ padding: "5px 12px", fontSize: 12.5, borderBottom: "1px solid var(--border-subtle)", paddingLeft: 26 }}>
                     {t("tierRest")}
                     <span style={{ color: "var(--text-disabled)", marginLeft: 6, fontSize: 11 }}>
-                      {t("calculated")}
+                      {restoMan.some(v => v.trim() !== "") ? t("typed") : t("calculated")}
                     </span>
                   </td>
+                  {/* Editable: escrito manda, vacío lo calcula. El valor
+                      calculado va de placeholder para que se vea cuál es sin
+                      tener que escribirlo. */}
                   {Array.from({ length: 12 }, (_, m) => (
-                    <td key={m} style={{ ...tdNum, color: sobran(m) > 0 ? "var(--negative)" : "var(--text-secondary)",
-                      fontWeight: sobran(m) > 0 ? 700 : 400 }}>
-                      {sobran(m) > 0 ? `−${sobran(m)}` : (resto(m) || "")}
+                    <td key={m} style={{ padding: 2, borderBottom: "1px solid var(--border-subtle)" }}>
+                      <input className="fin-input mono" value={restoMan[m]}
+                        placeholder={String(socios(m) - enTramos(m))}
+                        onChange={e => ponerResto(m, e.target.value)}
+                        onPaste={e => manejarPegado(e, b => pegarEnFila(b, m, 12,
+                          (j, v) => ponerResto(j, String(numeroDeExcel(v)))))}
+                        style={{ width: "100%", textAlign: "right", fontSize: 12, padding: "3px 6px",
+                          color: descuadre(m) !== 0 ? "var(--negative)" : undefined,
+                          fontWeight: descuadre(m) !== 0 ? 700 : 400 }} />
                     </td>
                   ))}
                   <td style={{ ...tdNum, borderLeft: "1px solid var(--border-medium)" }} />
                 </tr>
               )}
+              {tramos.length > 0 && filaPrecioGeneral}
 
               <tr style={{ color: "var(--text-secondary)" }}>
                 <td style={{ padding: "5px 12px", fontSize: 12.5, borderBottom: "1px solid var(--border-subtle)", paddingLeft: 26 }}>

@@ -2617,7 +2617,10 @@
     "tierRest": "Socios al precio general",
     "tierRemove": "Quitar este tramo",
     "calculated": "(calculado)",
-    "tiersOverflow": "Los tramos tienen más socios que los que pagan en {meses}. Un tramo reparte el padrón, no lo agranda: revisá el conteo de socios o los tramos. Mientras tanto esos meses cobran solo los tramos."
+    "tiersOverflow": "Los tramos tienen más socios que los que pagan en {meses}. Un tramo reparte el padrón, no lo agranda: revisá el conteo de socios o los tramos. Mientras tanto esos meses cobran solo los tramos.",
+    "tierRestPrice": "precio general (USD)",
+    "typed": "(escrito)",
+    "tiersMismatch": "En {meses} lo repartido no da el padrón: los tramos más los socios al precio general no suman los que pagan. No lo corrijo solo — revisá el conteo o borrá la casilla del resto para que se calcule."
   },
   "breakEven": {
     "adrMax": "ADR máx",

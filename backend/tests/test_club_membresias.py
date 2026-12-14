@@ -52,7 +52,8 @@ class _DBFalsa:
         return _Resultado(self.por_modelo.get(entidad.__name__, []))
 
 
-def _fila_de_cuota(monkeypatch, *, socios, precio, tramos, base="pagando"):
+def _fila_de_cuota(monkeypatch, *, socios, precio, tramos, base="pagando",
+                   resto_escrito=None):
     """La fila de enero que devuelve el `_driver_filas` real."""
     from app.models.club_fee_budget import ClubFeeBudget
     from app.models.club_fee_tramo import ClubFeeTramo
@@ -67,7 +68,9 @@ def _fila_de_cuota(monkeypatch, *, socios, precio, tramos, base="pagando"):
         "ClubFeeBudget": [ClubFeeBudget(scenario_id="x", hotel_id="AMA", month=1,
                                         price_usd=Decimal(str(precio)), base=base,
                                         actividad_usd=Decimal("0"),
-                                        visitantes_usd=Decimal("0"))],
+                                        visitantes_usd=Decimal("0"),
+                                        resto_socios=(None if resto_escrito is None
+                                                      else Decimal(str(resto_escrito))))],
         "ClubFeeTramo": [ClubFeeTramo(scenario_id="x", hotel_id="AMA", month=1,
                                       orden=i, socios=Decimal(str(t["socios"])),
                                       price_usd=Decimal(str(t["precio"])))
@@ -367,3 +370,31 @@ def test_el_modo_viaja_en_la_respuesta():
     src = inspect.getsource(mod.leer_cuota)
     assert '"llega_al_pl"' in src
     assert '"modo_ingresos"' in src
+
+
+def test_el_resto_escrito_a_mano_manda_sobre_el_calculo(monkeypatch):
+    """Owner, 2026-12-14: «debe dejar editarlo».
+
+    Le advertí que escribirlo permite que el reparto se despegue del padrón.
+    Lo pidió igual, así que manda lo escrito — pero el descuadre se mide y
+    viaja hasta la pantalla en vez de corregirse solo.
+    """
+    fila = _fila_de_cuota(monkeypatch, socios=116, precio=200.0,
+                          tramos=[{"socios": 4, "precio": 75.0}],
+                          resto_escrito=100)
+    assert fila["resto_socios"] == 100, "manda lo escrito, no 112"
+    assert fila["resto_escrito"] is True
+    assert fila["cuotas"] == 100 * 200 + 4 * 75
+    # 4 + 100 = 104 contra un padrón de 116: faltan 12 y hay que verlo.
+    assert fila["descuadre"] == -12
+
+
+def test_sin_resto_escrito_se_calcula_y_cuadra(monkeypatch):
+    """`None` deja el comportamiento por defecto: el resto sale del padrón y el
+    descuadre es cero por construcción."""
+    fila = _fila_de_cuota(monkeypatch, socios=116, precio=200.0,
+                          tramos=[{"socios": 4, "precio": 75.0},
+                                  {"socios": 1, "precio": 100.0}])
+    assert fila["resto_escrito"] is False
+    assert fila["resto_socios"] == 111
+    assert fila["descuadre"] == 0
