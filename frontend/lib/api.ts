@@ -2705,8 +2705,20 @@ export async function saveClubMembership(
 // El DRIVER de la cuota del Club: socios x precio -> linea CLUB del checkbook.
 // Misma forma que el Spa. Hasta ahora el checkbook no tenia linea de Club, por
 // eso REV_CLUB daba cero en los escenarios armados dentro de la app.
+/** Un grupo de socios que paga distinto del precio general. */
+export interface ClubFeeTramo {
+  orden: number; nombre: string; socios: number; precio: number; monto: number;
+}
 export interface ClubFeeFila {
   month: number; socios: number; precio: number;
+  /** Los tramos son EXCEPCIONES al precio general; el resto del padrón paga el
+   *  general. `resto_socios` se calcula —`socios − Σ tramos`— y nunca se manda:
+   *  si fuera un dato más, un día diría 111 contra un padrón de 116 y el
+   *  ingreso saldría mal sin que nada avisara. */
+  tramos: ClubFeeTramo[];
+  tramos_socios: number; resto_socios: number; resto_monto: number;
+  /** Cuántos socios se pasan del padrón. Distinto de cero = error de carga. */
+  sobran: number;
   /** Las tres fuentes por separado: la cuota (4500, del driver), la actividad de
    *  fin de año (4501) y los visitantes (4502). `ingreso` es la suma. */
   cuotas: number; actividad: number; visitantes: number; ingreso: number;
@@ -2724,6 +2736,8 @@ export interface ClubFee {
   base: string; bases: string[]; etiquetas_base: Record<string, string>;
   filas: ClubFeeFila[]; lineas: ClubFeeLinea[];
   total: number; totales: Record<string, number>; nota: string;
+  /** Meses donde los tramos se pasan del padrón de socios. */
+  meses_con_sobrantes: number[];
 }
 /** Abre en CERO las cuentas que el catálogo le da a un departamento, para poder
  *  empezar a presupuestarlo. No mueve el P&L y no pisa lo que ya existe. */
@@ -2744,7 +2758,8 @@ export async function getClubFee(scenarioId: string): Promise<ClubFee> {
 }
 export async function saveClubFee(
   scenarioId: string, base: string,
-  meses: { month: number; precio: number; actividad: number; visitantes: number }[],
+  meses: { month: number; precio: number; actividad: number; visitantes: number;
+           tramos?: { orden: number; nombre: string; socios: number; precio: number }[] }[],
 ): Promise<ClubFee> {
   return api.put<ClubFee>(`/scenarios/${scenarioId}/club-fee/`, { base, meses });
 }

@@ -14,6 +14,10 @@ import {
   type Scenario, type ClubFee,
 } from "@/lib/api";
 
+/** Un tramo tal como se edita: el nombre vale para los doce meses; los socios y
+ *  el precio van mes a mes, igual que el precio general. */
+type TramoUI = { nombre: string; socios: string[]; precio: string[] };
+
 /**
  * Club Madresal — membresías y sus tres ingresos.
  *
@@ -21,9 +25,21 @@ import {
  * operativo que se lleva mes a mes, abajo el precio que se presupuesta, y la
  * cuota sale sola.
  *
- *     4500  Ingreso Madresal Club   ← socios(base) × precio
+ *     4500  Ingreso Madresal Club   ← socios(base) × precio, con tramos
  *     4501  Actividad fin de año    ← se digita
  *     4502  Visitantes              ← se digita
+ *
+ * **No todos pagan lo mismo.** Owner, 2026-12-14: «es membresía pagando pero no
+ * todos al mismo precio». Un tramo es un grupo de socios con precio propio; el
+ * resto del padrón paga el precio general:
+ *
+ *     resto = socios(base) − Σ socios de los tramos     ← CALCULADO, no se digita
+ *     cuota = resto × precio general + Σ (socios × precio) de cada tramo
+ *
+ * Que el resto se calcule es lo que impide que el reparto se despegue del
+ * padrón. Si fuera una casilla más, un día diría 111 contra un padrón de 116 y
+ * el ingreso saldría mal sin que nada avisara. Por eso tampoco hay un tramo
+ * «los demás»: ese renglón se ve, pero es aritmética.
  *
  * **Por qué no vive en Room Stats.** Ese tab va para los dueños de CWL y las
  * membresías son de Amarena. Acá, además, está donde se planea el ingreso.
@@ -53,6 +69,58 @@ function scnLabel(s: Scenario) {
     ? `${t} ${s.year}` : `${t} ${s.year} · ${s.version}`;
 }
 
+/** Las dos filas de un tramo: cuántos socios y a qué precio.
+ *
+ *  Van juntas en un componente porque son UNA idea —un grupo con precio propio—
+ *  y separarlas en la tabla haría que borrar media quedara posible. */
+function TramoFilas({ i, tr, t, renombrar, poner, borrar }: {
+  i: number; tr: TramoUI;
+  t: (k: string, v?: Record<string, string | number>) => string;
+  renombrar: (i: number, v: string) => void;
+  poner: (i: number, campo: "socios" | "precio", m: number, v: string) => void;
+  borrar: (i: number) => void;
+}) {
+  const celda = (campo: "socios" | "precio") =>
+    Array.from({ length: 12 }, (_, m) => (
+      <td key={m} style={{ padding: 2, borderBottom: "1px solid var(--border-subtle)" }}>
+        <input className="fin-input mono" value={tr[campo][m]}
+          onChange={e => poner(i, campo, m, e.target.value)}
+          onPaste={e => manejarPegado(e, b => pegarEnFila(b, m, 12,
+            (j, v) => poner(i, campo, j, String(numeroDeExcel(v)))))}
+          style={{ width: "100%", textAlign: "right", fontSize: 12, padding: "3px 6px" }} />
+      </td>
+    ));
+  return (
+    <>
+      <tr style={{ background: "rgba(200,162,74,0.04)" }}>
+        <td style={{ padding: "4px 12px", fontSize: 12.5, borderBottom: "1px solid var(--border-subtle)", paddingLeft: 26 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <input value={tr.nombre} onChange={e => renombrar(i, e.target.value)}
+              placeholder={t("tierName", { n: i + 1 })}
+              style={{ flex: 1, minWidth: 0, fontSize: 12, padding: "2px 6px", borderRadius: 4,
+                background: "var(--bg-input)", color: "var(--text-primary)",
+                border: "1px solid var(--border-medium)" }} />
+            <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{t("tierMembers")}</span>
+            <button onClick={() => borrar(i)} title={t("tierRemove")}
+              style={{ border: "none", background: "transparent", color: "var(--text-disabled)",
+                cursor: "pointer", fontSize: 14, lineHeight: 1, padding: "0 2px" }}>×</button>
+          </div>
+        </td>
+        {celda("socios")}
+        <td style={{ ...tdNum, borderLeft: "1px solid var(--border-medium)" }} />
+      </tr>
+      <tr style={{ background: "rgba(200,162,74,0.04)" }}>
+        <td style={{ padding: "4px 12px", fontSize: 12, color: "var(--text-secondary)",
+          borderBottom: "1px solid var(--border-subtle)", paddingLeft: 42 }}>
+          {t("tierPrice")}
+        </td>
+        {celda("precio")}
+        <td style={{ ...tdNum, borderLeft: "1px solid var(--border-medium)" }} />
+      </tr>
+    </>
+  );
+}
+
 export default function ClubPage() {
   const hotel = useHotel();
   const t = useTranslations("club");
@@ -66,6 +134,7 @@ export default function ClubPage() {
   // Las dos fuentes que se digitan, cada una su cuenta del catálogo.
   const [actividad, setActividad] = useState<string[]>(Array(12).fill(""));   // 4501
   const [visitantes, setVisitantes] = useState<string[]>(Array(12).fill("")); // 4502
+  const [tramos, setTramos] = useState<TramoUI[]>([]);
   const [base, setBase] = useState("pagando");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
@@ -96,6 +165,15 @@ export default function ClubPage() {
       setPrecio(d.filas.map(f => (f.precio ? String(f.precio) : "")));
       setActividad(d.filas.map(f => (f.actividad ? String(f.actividad) : "")));
       setVisitantes(d.filas.map(f => (f.visitantes ? String(f.visitantes) : "")));
+      // Los tramos vienen por mes; acá se arman por `orden`, que es su identidad
+      // a lo largo del año — el tramo 0 de enero y el de febrero son el mismo.
+      const ordenes = [...new Set(d.filas.flatMap(f => f.tramos.map(t => t.orden)))]
+        .sort((a, b) => a - b);
+      setTramos(ordenes.map(o => ({
+        nombre: d.filas.flatMap(f => f.tramos).find(t => t.orden === o)?.nombre ?? "",
+        socios: d.filas.map(f => { const t = f.tramos.find(x => x.orden === o); return t?.socios ? String(t.socios) : ""; }),
+        precio: d.filas.map(f => { const t = f.tramos.find(x => x.orden === o); return t?.precio ? String(t.precio) : ""; }),
+      })));
     } catch (e) { setError(e instanceof Error ? e.message : "Error"); setFee(null); }
   }, []);
 
@@ -103,7 +181,17 @@ export default function ClubPage() {
 
   const num = (s: string) => { const n = parseFloat((s || "").replace(/[^\d.-]/g, "")); return isNaN(n) ? 0 : n; };
   const socios = (m: number) => fee?.filas[m]?.socios ?? 0;
-  const cuotas = (m: number) => socios(m) * num(precio[m]);
+  /** Los socios que caen en algún tramo, y los que quedan al precio general.
+   *  ⚠️ `resto` es ARITMÉTICA, nunca una casilla: es lo único que garantiza que
+   *  el reparto no se despegue del padrón. */
+  const enTramos = (m: number) => tramos.reduce((a, t) => a + num(t.socios[m]), 0);
+  const resto = (m: number) => socios(m) - enTramos(m);
+  /** Más socios con excepción que socios pagando: error de carga, se muestra. */
+  const sobran = (m: number) => (resto(m) < 0 ? -resto(m) : 0);
+  const hayFaltante = Array.from({ length: 12 }, (_, m) => sobran(m)).some(v => v > 0);
+  const cuotas = (m: number) =>
+    Math.max(0, resto(m)) * num(precio[m])
+    + tramos.reduce((a, t) => a + num(t.socios[m]) * num(t.precio[m]), 0);
   const ingreso = (m: number) => cuotas(m) + num(actividad[m]) + num(visitantes[m]);
   const total = Array.from({ length: 12 }, (_, m) => ingreso(m)).reduce((a, b) => a + b, 0);
 
@@ -129,6 +217,25 @@ export default function ClubPage() {
     });
   }
 
+  /** Lo mismo para una fila de tramo: se escribe un mes y se copia a los
+   *  siguientes que estén vacíos. Un tramo casi nunca cambia durante el año. */
+  function ponerTramo(i: number, campo: "socios" | "precio", m: number, v: string) {
+    setTramos(prev => prev.map((t, k) => {
+      if (k !== i) return t;
+      const nv = [...t[campo]];
+      nv[m] = v.replace(/[^\d.-]/g, "");
+      for (let j = m + 1; j < 12; j++) { if (!nv[j]) nv[j] = nv[m]; else break; }
+      return { ...t, [campo]: nv };
+    }));
+  }
+  const renombrarTramo = (i: number, v: string) =>
+    setTramos(prev => prev.map((t, k) => (k === i ? { ...t, nombre: v.slice(0, 60) } : t)));
+  const agregarTramo = () =>
+    setTramos(prev => [...prev, { nombre: "", socios: Array(12).fill(""), precio: Array(12).fill("") }]);
+  /** Borra el tramo de la pantalla. Se va de la base al guardar: el PUT
+   *  reemplaza los tramos del mes enteros, así que no quedan huérfanos. */
+  const borrarTramo = (i: number) => setTramos(prev => prev.filter((_, k) => k !== i));
+
   /** Baja el cuadro de la cuota — el mismo que está en pantalla, con lo digitado.
    *  El conteo de socios detallado vive en su propio componente; acá va la base
    *  que alimenta la cuota, que es la fila que este cuadro muestra. */
@@ -141,8 +248,22 @@ export default function ClubPage() {
     };
     const filas: FilaCuadro[] = [
       { label: t("membersBase"), formato: "num", valores: [...meses.map(m => socios(m) || null), null] },
-      { label: t("feePerMember"), formato: "usd2",
+      { label: tramos.length ? t("feeGeneral") : t("feePerMember"), formato: "usd2",
         valores: [...meses.map(m => (precio[m] || "").trim() === "" ? null : num(precio[m])), null] },
+      // Los tramos bajan igual que en pantalla: si el Excel mostrara solo el
+      // total, el mix —que es justo lo que se pidió ver— se perdería al bajarlo.
+      ...tramos.flatMap((tr, i) => ([
+        { label: `${tr.nombre || t("tierName", { n: i + 1 })} · ${t("tierMembers")}`,
+          nivel: 1, formato: "num" as const,
+          valores: [...meses.map(m => num(tr.socios[m]) || null), null] },
+        { label: `${tr.nombre || t("tierName", { n: i + 1 })} · ${t("tierPrice")}`,
+          nivel: 1, formato: "usd2" as const,
+          valores: [...meses.map(m => num(tr.precio[m]) || null), null] },
+      ])),
+      ...(tramos.length ? [{
+        label: t("tierRest"), nivel: 1, formato: "num" as const,
+        valores: [...meses.map(m => resto(m) || null), null],
+      }] : []),
       {
         label: linea("CLUB", t("feeRevenue")), nivel: 1,
         valores: [...meses.map(m => cuotas(m)), meses.reduce((a, m) => a + cuotas(m), 0)],
@@ -178,6 +299,12 @@ export default function ClubPage() {
         Array.from({ length: 12 }, (_, m) => ({
           month: m + 1, precio: num(precio[m]),
           actividad: num(actividad[m]), visitantes: num(visitantes[m]),
+          // El `orden` es la identidad del tramo a lo largo del año, por eso va
+          // el índice y no la posición dentro del mes.
+          tramos: tramos.map((t, i) => ({
+            orden: i, nombre: t.nombre,
+            socios: num(t.socios[m]), precio: num(t.precio[m]),
+          })),
         })));
       setFee(d);
       setMsg(t("saved"));
@@ -240,7 +367,25 @@ export default function ClubPage() {
               {fee.bases.map(b => <option key={b} value={b}>{fee.etiquetas_base[b] ?? b}</option>)}
             </select>
           </label>
+          <button onClick={agregarTramo} title={t("tierHint")}
+            style={{ padding: "4px 12px", fontSize: 12, fontWeight: 700, borderRadius: 6,
+              cursor: "pointer", background: "transparent", color: GOLD,
+              border: `1px solid ${GOLD}` }}>
+            + {t("addTier")}
+          </button>
         </div>
+
+        {/* Más socios con excepción que socios pagando. No se corrige solo y no
+            se esconde: el ingreso del mes queda mal y hay que verlo. */}
+        {hayFaltante && (
+          <div style={{ marginTop: 10, padding: "10px 14px", borderRadius: 8, fontSize: 12.5,
+            background: "rgba(239,83,80,0.10)", border: "1px solid var(--negative)" }}>
+            {t("tiersOverflow", {
+              meses: Array.from({ length: 12 }, (_, m) => m)
+                .filter(m => sobran(m) > 0).map(m => MESES[m]).join(", "),
+            })}
+          </div>
+        )}
 
         <div className="fin-sticky" style={{ marginTop: 8, background: "var(--bg-elevated)",
           border: "1px solid var(--border-medium)", borderRadius: 10, overflowX: "auto" }}>
@@ -266,7 +411,9 @@ export default function ClubPage() {
               </tr>
               <tr>
                 <td style={{ padding: "5px 12px", fontSize: 12.5, borderBottom: "1px solid var(--border-subtle)" }}>
-                  {t("feePerMember")}
+                  {/* Con tramos, este precio ya no es «el» precio: es el que
+                      paga el resto del padrón. El rótulo lo dice. */}
+                  {tramos.length ? t("feeGeneral") : t("feePerMember")}
                 </td>
                 {Array.from({ length: 12 }, (_, m) => (
                   <td key={m} style={{ padding: 2, borderBottom: "1px solid var(--border-subtle)" }}>
@@ -279,6 +426,35 @@ export default function ClubPage() {
                 ))}
                 <td style={{ ...tdNum, borderLeft: "1px solid var(--border-medium)" }} />
               </tr>
+              {/* Los tramos: grupos de socios que pagan distinto del precio
+                  general. Dos renglones cada uno —cuántos y a cuánto— porque
+                  las dos cosas cambian durante el año. */}
+              {tramos.map((tr, i) => (
+                <TramoFilas key={i} i={i} tr={tr} t={t}
+                  renombrar={renombrarTramo} poner={ponerTramo} borrar={borrarTramo} />
+              ))}
+
+              {/* El resto del padrón, al precio general. ⚠️ Se CALCULA: no es una
+                  casilla y no se guarda. Es lo único que garantiza que el
+                  reparto no se despegue del conteo de socios. */}
+              {tramos.length > 0 && (
+                <tr style={{ background: "rgba(200,162,74,0.04)" }}>
+                  <td style={{ padding: "5px 12px", fontSize: 12.5, borderBottom: "1px solid var(--border-subtle)", paddingLeft: 26 }}>
+                    {t("tierRest")}
+                    <span style={{ color: "var(--text-disabled)", marginLeft: 6, fontSize: 11 }}>
+                      {t("calculated")}
+                    </span>
+                  </td>
+                  {Array.from({ length: 12 }, (_, m) => (
+                    <td key={m} style={{ ...tdNum, color: sobran(m) > 0 ? "var(--negative)" : "var(--text-secondary)",
+                      fontWeight: sobran(m) > 0 ? 700 : 400 }}>
+                      {sobran(m) > 0 ? `−${sobran(m)}` : (resto(m) || "")}
+                    </td>
+                  ))}
+                  <td style={{ ...tdNum, borderLeft: "1px solid var(--border-medium)" }} />
+                </tr>
+              )}
+
               <tr style={{ color: "var(--text-secondary)" }}>
                 <td style={{ padding: "5px 12px", fontSize: 12.5, borderBottom: "1px solid var(--border-subtle)", paddingLeft: 26 }}>
                   <span className="mono" style={{ color: "var(--text-disabled)", marginRight: 8 }}>

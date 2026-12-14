@@ -2607,7 +2607,17 @@
     "pushNote": "El P&L lee del checkbook de ingresos, no de esta pantalla: al guardar, cada fuente se escribe en SU línea del checkbook (4500 la cuota, 4501 la actividad, 4502 los visitantes). Separarlas no cambia el total —las tres caen en REV_CLUB— pero deja el presupuesto en el mismo vocabulario que la contabilidad, en vez de un «club» a secas.",
     "notCheckbook": "Este escenario arma sus ingresos con tarifas y ocupación (modo drivers), no con el checkbook. Lo que se guarde acá queda registrado, pero el P&L no lo va a ver. Se cambia en Ingresos → Checkbook (USD), con el interruptor «Fuente del P&L».",
     "excelFailed": "No se pudo bajar el Excel",
-    "excelHint": "Baja el cuadro de la cuota con lo que tenés digitado"
+    "excelHint": "Baja el cuadro de la cuota con lo que tenés digitado",
+    "feeGeneral": "Cuota general por socio (USD)",
+    "addTier": "Agregar tramo de precio",
+    "tierHint": "Un tramo es un grupo de socios que paga distinto del precio general. El resto del padrón paga el general y se calcula solo.",
+    "tierName": "Tramo {n}",
+    "tierMembers": "socios",
+    "tierPrice": "precio (USD)",
+    "tierRest": "Socios al precio general",
+    "tierRemove": "Quitar este tramo",
+    "calculated": "(calculado)",
+    "tiersOverflow": "Los tramos tienen más socios que los que pagan en {meses}. Un tramo reparte el padrón, no lo agranda: revisá el conteo de socios o los tramos. Mientras tanto esos meses cobran solo los tramos."
   },
   "breakEven": {
     "adrMax": "ADR máx",

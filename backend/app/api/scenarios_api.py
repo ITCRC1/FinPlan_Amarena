@@ -52,6 +52,7 @@ from app.estadisticas.membresias_puente import (
     LEGADO_A_CONCEPTO, vista_legado)
 from app.models.membresia_mes import MembresiaMes
 from app.models.club_fee_budget import ClubFeeBudget
+from app.models.club_fee_tramo import ClubFeeTramo
 from app.models.pl_manual_input import PLManualInput
 from app.models.actual_entry import ActualEntry
 from app.models.actual_pl_line import ActualPLLine
@@ -153,7 +154,13 @@ COPY_DATASETS: dict[str, list] = {
                  RevenueEntry, SpaBudget, ScenarioMaster, PkgExperience,
                  # El precio de la cuota del Club es modelo de ingresos, igual
                  # que el capture rate y el precio del Spa.
-                 ClubFeeBudget],
+                 #
+                 # ⚠️ `ClubFeeTramo` viaja PEGADO a él. Si el precio general se
+                 # copiara y los tramos no, el Forecast nacería cobrándole a
+                 # todo el padrón la tarifa general: el ingreso del Club saldría
+                 # distinto del Budget sin un solo error que lo explique, que es
+                 # la forma más cara de fallar que tiene este sistema.
+                 ClubFeeBudget, ClubFeeTramo],
     # El conteo de socios del Club viaja con los estadísticos: al copiar un
     # Budget, la proyección de socios (121 → 129) es parte del plan, igual
     # que la ocupación proyectada.

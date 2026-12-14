@@ -2607,7 +2607,17 @@
     "pushNote": "The P&L reads from the revenue checkbook, not from this screen: on save, each source is written to ITS own checkbook line (4500 the fee, 4501 the year-end activity, 4502 visitors). Splitting them does not change the total — all three land in REV_CLUB — but it keeps the budget in the same vocabulary as the books, instead of a bare \"club\".",
     "notCheckbook": "This scenario builds revenue from rates and occupancy (drivers mode), not from the checkbook. Whatever you save here is recorded, but the P&L will not see it. Switch it under Revenue → Checkbook (USD), with the \"P&L source\" toggle.",
     "excelFailed": "The Excel file could not be downloaded",
-    "excelHint": "Downloads the fee table with whatever you have typed in"
+    "excelHint": "Downloads the fee table with whatever you have typed in",
+    "feeGeneral": "General fee per member (USD)",
+    "addTier": "Add price tier",
+    "tierHint": "A tier is a group of members who pay a different price from the general fee. The rest of the roster pays the general fee and is computed on its own.",
+    "tierName": "Tier {n}",
+    "tierMembers": "members",
+    "tierPrice": "price (USD)",
+    "tierRest": "Members at the general fee",
+    "tierRemove": "Remove this tier",
+    "calculated": "(computed)",
+    "tiersOverflow": "The tiers hold more members than the ones who pay in {meses}. A tier splits the roster, it does not grow it: check the member count or the tiers. Meanwhile those months only bill the tiers."
   },
   "breakEven": {
     "adrMax": "ADR max",

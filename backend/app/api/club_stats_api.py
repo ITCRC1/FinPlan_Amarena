@@ -20,7 +20,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import uuid
@@ -32,6 +32,7 @@ from app.api._ingreso_de_driver import persistir_ingreso_de_driver
 from app.api._llega_al_pl import llega_al_pl, modo_ingresos
 from app.db import get_db
 from app.models.club_fee_budget import BASES, ClubFeeBudget
+from app.models.club_fee_tramo import ClubFeeTramo
 from app.estadisticas.membresias_puente import (
     sincronizar_membresias, vista_legado)
 from app.models.membresia_mes import MembresiaMes
@@ -262,10 +263,32 @@ LINEAS_CLUB = ("CLUB", "CLUB_ACTIVIDAD", "CLUB_VISITANTES")
 
 
 async def _driver_filas(db: AsyncSession, scenario_id: str) -> tuple[list[dict], str]:
-    """Las doce filas del driver, con las tres fuentes separadas y su total."""
+    """Las doce filas del driver, con las tres fuentes separadas y su total.
+
+    **La cuota admite tramos de precio.** Un tramo es un grupo de socios que paga
+    distinto del precio general; el resto del padrón paga el general:
+
+        resto = socios(base) − Σ socios de los tramos
+        cuota = resto × precio_general + Σ (socios_tramo × precio_tramo)
+
+    ⚠️ `resto` se CALCULA y no se guarda. Si fuera un dato más, un día diría 111
+    mientras el padrón dice 116 y el ingreso saldría mal sin que nada avisara.
+
+    ⚠️ Sin tramos esto es, exactamente, `socios(base) × precio`. Es la forma en
+    que venía funcionando, así que una propiedad que no los use no cambia.
+
+    ⚠️ Si los tramos se pasan del padrón, `resto` se topa en cero —un conteo
+    negativo no significa nada— pero la diferencia sale en `sobran` para que la
+    pantalla la muestre. No se corrige sola.
+    """
     socios, _cargados = await membresias_por_mes(db, scenario_id)
     cuotas = {c.month: c for c in (await db.execute(select(ClubFeeBudget).where(
         ClubFeeBudget.scenario_id == scenario_id))).scalars()}
+    tramos_db: dict[int, list[ClubFeeTramo]] = {}
+    for tr in (await db.execute(select(ClubFeeTramo).where(
+            ClubFeeTramo.scenario_id == scenario_id).order_by(
+            ClubFeeTramo.orden))).scalars():
+        tramos_db.setdefault(tr.month, []).append(tr)
     base = next((c.base for c in cuotas.values() if c.base), "pagando")
     filas = []
     for m in range(1, 13):
@@ -274,9 +297,26 @@ async def _driver_filas(db: AsyncSession, scenario_id: str) -> tuple[list[dict],
         actividad = float(c.actividad_usd) if c else 0.0
         visitantes = float(c.visitantes_usd) if c else 0.0
         n = socios.get(base, [0] * 12)[m - 1]
-        cuota = n * precio
+
+        tramos = [{"orden": tr.orden, "nombre": tr.nombre or "",
+                   "socios": float(tr.socios), "precio": round(float(tr.price_usd), 2),
+                   "monto": round(float(tr.socios) * float(tr.price_usd), 2)}
+                  for tr in tramos_db.get(m, [])]
+        en_tramos = sum(t["socios"] for t in tramos)
+        resto = n - en_tramos
+        sobran = round(-resto, 2) if resto < 0 else 0.0
+        resto = max(0.0, resto)
+        cuota = resto * precio + sum(t["monto"] for t in tramos)
+
         filas.append({
             "month": m, "socios": n, "precio": round(precio, 2),
+            "tramos": tramos,
+            "tramos_socios": round(en_tramos, 2),
+            "resto_socios": round(resto, 2),
+            "resto_monto": round(resto * precio, 2),
+            # ⚠️ «sobran» = hay más socios con excepción que socios pagando. Es
+            # un error de carga y viaja hasta la pantalla a propósito.
+            "sobran": sobran,
             "cuotas": round(cuota, 2),
             "actividad": round(actividad, 2),
             "visitantes": round(visitantes, 2),
@@ -310,6 +350,9 @@ async def leer_cuota(scenario_id: str, db: AsyncSession = Depends(get_db),
         "etiquetas_base": {b: _etiqueta(idioma, b) for b in BASES},
         "filas": filas,
         "total": round(sum(f["ingreso"] for f in filas), 2),
+        # Meses donde los tramos se pasan del padrón. Va en la respuesta para
+        # que la pantalla no tenga que recalcularlo ni pueda olvidarse de él.
+        "meses_con_sobrantes": [f["month"] for f in filas if f["sobran"]],
         "totales": {k: round(sum(v), 2) for k, v in _montos_por_linea(filas).items()},
         # Las tres líneas con su cuenta y su nombre, como las lleva el catálogo.
         # Van en la respuesta para que la pantalla no se invente los rótulos.
@@ -324,11 +367,25 @@ async def leer_cuota(scenario_id: str, db: AsyncSession = Depends(get_db),
     }
 
 
+class TramoIn(BaseModel):
+    """Un grupo de socios que paga distinto del precio general.
+
+    No lleva «resto»: ese renglón es aritmética (`socios(base) − Σ tramos`) y
+    mandarlo abriría la puerta a que el reparto y el padrón se separen.
+    """
+    orden: int = 0
+    nombre: str = ""
+    socios: float = 0
+    precio: float = 0
+
+
 class CuotaMesIn(BaseModel):
     month: int
     precio: float = 0
     actividad: float = 0
     visitantes: float = 0
+    #: Vacío = todos pagan el precio general, que es como venía siendo.
+    tramos: list[TramoIn] = []
 
 
 class CuotaIn(BaseModel):
@@ -366,6 +423,25 @@ async def guardar_cuota(
         fila.actividad_usd = Decimal(str(m.actividad))
         fila.visitantes_usd = Decimal(str(m.visitantes))
         fila.base = body.base
+
+        # Los tramos del mes se REEMPLAZAN enteros, igual que el resto de esta
+        # pantalla: mandar la lista corta borra lo que falte. Es lo que hace que
+        # «guardar» signifique siempre lo mismo — y es la única forma de que
+        # borrar un tramo en la pantalla lo borre de verdad.
+        await db.execute(delete(ClubFeeTramo).where(
+            ClubFeeTramo.scenario_id == scenario_id, ClubFeeTramo.month == m.month))
+        for i, tr in enumerate(m.tramos):
+            if tr.socios <= 0 and tr.precio <= 0 and not (tr.nombre or "").strip():
+                continue                      # renglón que quedó en blanco
+            if tr.socios < 0:
+                raise ErrorApi(422, "club.tramo_socios_negativos",
+                               orden=tr.orden, socios=tr.socios)
+            db.add(ClubFeeTramo(
+                scenario_id=scenario_id, hotel_id=scenario.hotel_id,
+                month=m.month, orden=tr.orden if tr.orden else i,
+                nombre=(tr.nombre or "").strip()[:60],
+                socios=Decimal(str(tr.socios)),
+                price_usd=Decimal(str(max(0.0, tr.precio)))))
     # la base es del escenario: si cambió, todos los meses la siguen
     for fila in existentes.values():
         fila.base = body.base

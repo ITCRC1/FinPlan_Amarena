@@ -800,6 +800,9 @@ MENSAJES: dict[str, dict[str, str]] = {
     "club.base_invalida": {
         "es": "La base debe ser una de: {bases}",
         "en": "The base must be one of: {bases}"},
+    "club.tramo_socios_negativos": {
+        "es": "El tramo {orden} tiene {socios} socios. Un conteo no puede ser negativo.",
+        "en": "Tier {orden} has {socios} members. A count cannot be negative."},
     "consolidado.sin_escenario": {
         "es": "{propiedad} no tiene escenario {tipo} de {anio}",
         "en": "{propiedad} has no {tipo} scenario for {anio}"},

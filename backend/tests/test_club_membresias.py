@@ -16,7 +16,9 @@ Dos cosas que estas pruebas cuidan, y que son fáciles de romper sin darse cuent
    `if hotel == "AMA"`, ese día hay que tocar código — y el que lo toque no va
    a saber por qué existe.
 """
+import asyncio
 import inspect
+from decimal import Decimal
 import pathlib
 
 import pytest
@@ -28,6 +30,51 @@ from app.api.club_stats_api import CAMPOS, ETIQUETAS, cierre
 # ── El total del año NO es la suma ───────────────────────────────────────────
 
 TODO_EL_ANIO = set(range(1, 13))
+
+
+
+# ── Llamar a `_driver_filas` de verdad ───────────────────────────────────────
+# Con una sesión de mentira, no con una copia de la fórmula: un test que
+# reimplementa la regla pasa aunque el código la haya perdido, que es justo lo
+# que se quiere detectar.
+
+class _Resultado:
+    def __init__(self, filas): self._filas = filas
+    def scalars(self): return list(self._filas)
+
+
+class _DBFalsa:
+    """Responde cada `select(...)` con las filas de ESE modelo."""
+    def __init__(self, por_modelo): self.por_modelo = por_modelo
+
+    async def execute(self, stmt):
+        entidad = stmt.column_descriptions[0]["entity"]
+        return _Resultado(self.por_modelo.get(entidad.__name__, []))
+
+
+def _fila_de_cuota(monkeypatch, *, socios, precio, tramos, base="pagando"):
+    """La fila de enero que devuelve el `_driver_filas` real."""
+    from app.models.club_fee_budget import ClubFeeBudget
+    from app.models.club_fee_tramo import ClubFeeTramo
+
+    async def _socios(_db, _sid):
+        return {base: [socios] + [0] * 11}, [1]
+    monkeypatch.setattr(mod, "membresias_por_mes", _socios)
+
+    db = _DBFalsa({
+        # ⚠️ Los defaults de columna NO se aplican hasta el flush: un objeto
+        # suelto trae `None` donde la tabla diría 0. Se ponen a mano.
+        "ClubFeeBudget": [ClubFeeBudget(scenario_id="x", hotel_id="AMA", month=1,
+                                        price_usd=Decimal(str(precio)), base=base,
+                                        actividad_usd=Decimal("0"),
+                                        visitantes_usd=Decimal("0"))],
+        "ClubFeeTramo": [ClubFeeTramo(scenario_id="x", hotel_id="AMA", month=1,
+                                      orden=i, socios=Decimal(str(t["socios"])),
+                                      price_usd=Decimal(str(t["precio"])))
+                         for i, t in enumerate(tramos)],
+    })
+    filas, _base = asyncio.run(mod._driver_filas(db, "x"))
+    return filas[0]
 
 
 def test_el_total_del_anio_es_diciembre_no_la_suma():
@@ -233,9 +280,53 @@ def test_guardar_la_cuota_deposita_el_ingreso_donde_el_pl_lo_lee():
 
 
 def test_el_ingreso_es_la_cuota_mas_las_otras_dos_fuentes():
+    """`ingreso` suma las tres cuentas, no solo la cuota.
+
+    Antes esto se verificaba leyendo el texto de la función. Dejó de servir el
+    día que la cuota aprendió tramos de precio: el test se rompió sin que nada
+    estuviera mal, que es la peor clase de alarma. Ahora se mide el resultado.
+    """
     src = inspect.getsource(mod._driver_filas)
-    assert "cuota = n * precio" in src
     assert "cuota + actividad + visitantes" in src
+
+
+def test_la_cuota_sin_tramos_es_socios_por_precio(monkeypatch):
+    """Sin tramos, la fórmula es la de siempre. Ninguna propiedad que no los use
+    cambia de comportamiento — es lo que permitió agregarlos sin tocar un solo
+    escenario existente."""
+    fila = _fila_de_cuota(monkeypatch, socios=100, precio=200.0, tramos=[])
+    assert fila["cuotas"] == 20_000.0
+    assert fila["resto_socios"] == 100
+    assert fila["sobran"] == 0
+
+
+def test_los_tramos_reparten_el_padron_y_no_lo_agrandan(monkeypatch):
+    """Owner, 2026-12-14: «es membresía pagando pero no todos al mismo precio».
+
+    El mix que pidió la contabilidad externa: 4 × $75 + 1 × $100 y el resto a
+    $200. Con 116 socios pagando, el resto son 111 — **calculado**, no digitado.
+
+        111 × 200 + 4 × 75 + 1 × 100 = 22.600
+    """
+    fila = _fila_de_cuota(monkeypatch, socios=116, precio=200.0, tramos=[
+        {"socios": 4, "precio": 75.0}, {"socios": 1, "precio": 100.0}])
+    assert fila["resto_socios"] == 111, "el resto sale del padrón, no de una casilla"
+    assert fila["cuotas"] == 22_600.0
+    assert fila["sobran"] == 0
+
+
+def test_si_los_tramos_se_pasan_del_padron_la_diferencia_se_ve(monkeypatch):
+    """Más socios con excepción que socios pagando es un error de carga.
+
+    El resto se topa en cero —un conteo negativo no significa nada— pero la
+    diferencia viaja en `sobran` hasta la pantalla. El modo de falla que había
+    que evitar no es que el número salga mal: es que salga mal en silencio.
+    """
+    fila = _fila_de_cuota(monkeypatch, socios=3, precio=200.0,
+                          tramos=[{"socios": 5, "precio": 75.0}])
+    assert fila["resto_socios"] == 0, "un conteo negativo no se inventa"
+    assert fila["sobran"] == 2, "la diferencia no se esconde"
+    assert fila["cuotas"] == 375.0, "cobra los tramos, no el resto"
 
 
 def test_cada_fuente_va_a_su_propia_linea():

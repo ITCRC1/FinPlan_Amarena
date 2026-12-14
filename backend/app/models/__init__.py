@@ -55,6 +55,7 @@ from app.models.canal_comision import CanalComision
 from app.models.canal_mix_escenario import CanalMixEscenario
 from app.models.statistical_entry import StatisticalEntry
 from app.models.club_fee_budget import ClubFeeBudget
+from app.models.club_fee_tramo import ClubFeeTramo
 from app.models.actual_room_stat import ActualRoomStat
 from app.models.actual_room_stat_canal import ActualRoomStatCanal
 # El resumen del hotel que cierra el reporte del PMS: disponibles,
@@ -113,7 +114,7 @@ __all__ = [
     "PLLine", "PLManualInput",
     "ActualEntry", "ActualPLLine",
     "ReportLineConfig", "AccountMapping",
-    "ScenarioStat", "ClubFeeBudget",
+    "ScenarioStat", "ClubFeeBudget", "ClubFeeTramo",
     "StatAccount", "StatisticalEntry", "DIMENSIONES_ESTADISTICAS",
     "MarketCode", "CANALES", "CANAL_A_COMISION", "CanalComercial",
     "CanalComision",
