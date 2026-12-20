@@ -273,7 +273,7 @@ function EditarLineaModal({ acct, line, meses, cerrado, busy, onClose, onSave }:
   cerrado: (mes: number) => boolean;
   busy: boolean;
   onClose: () => void;
-  onSave: (body: Record<string, number>) => void;
+  onSave: (body: Record<string, number | string>) => void;
 }) {
   const t = useTranslations("opexCheckbook");
   const tc = useTranslations("common");
@@ -282,6 +282,10 @@ function EditarLineaModal({ acct, line, meses, cerrado, busy, onClose, onSave }:
   const abiertos = MONTH_KEYS.map((_, i) => !cerrado(i + 1));
   const nAbiertos = abiertos.filter(Boolean).length;
   const [vals, setVals] = useState<string[]>(actual.map(v => money2(String(v))));
+  // El nombre del detalle también se edita acá (owner 2026-12-20: «debe dejarme
+  // editar el nombre del detalle»). Mismo arreglo que CWL 4f5f7c4.
+  const [desc, setDesc] = useState(line.detail_desc ?? "");
+  const cambioDesc = desc.trim() !== (line.detail_desc ?? "").trim();
   const [total, setTotal] = useState("");
   // El mismo criterio que una celda tipeada o un bloque pegado (coma decimal,
   // punto de miles, signo de moneda, negativo entre paréntesis).
@@ -305,11 +309,12 @@ function EditarLineaModal({ acct, line, meses, cerrado, busy, onClose, onSave }:
 
   function guardar() {
     // Solo los meses abiertos que cambiaron: lo que no se tocó no se escribe.
-    const body: Record<string, number> = {};
+    const body: Record<string, number | string> = {};
     MONTH_KEYS.forEach((mk, i) => {
       if (abiertos[i] && Math.abs(nums[i] - actual[i]) > 0.0049)
         body[crc ? `crc_${mk}` : mk] = Math.round(nums[i] * 100) / 100;
     });
+    if (cambioDesc) body.detail_desc = desc.trim();
     if (!Object.keys(body).length) { onClose(); return; }
     onSave(body);
   }
@@ -320,7 +325,7 @@ function EditarLineaModal({ acct, line, meses, cerrado, busy, onClose, onSave }:
     padding: "6px 8px", fontSize: 13, width: "100%",
   };
   const lbl: React.CSSProperties = { fontSize: 11, color: "var(--text-secondary)", marginBottom: 4, display: "block" };
-  const puede = !malos.some(Boolean) && !busy && nAbiertos > 0;
+  const puede = !malos.some(Boolean) && !busy && (nAbiertos > 0 || cambioDesc);
 
   return (
     // Sin cerrar al hacer clic afuera: igual que la ventana de planilla, se cierra
@@ -340,6 +345,10 @@ function EditarLineaModal({ acct, line, meses, cerrado, busy, onClose, onSave }:
         <p style={{ margin: "0 0 16px", fontSize: 12, color: "var(--text-secondary)" }}>
           {t("editLineOf", { det: line.detail_code ?? "", desc: line.detail_desc || "—", moneda: crc ? "CRC" : "USD" })}
         </p>
+
+        <label style={lbl}>{t("editLineDesc")}</label>
+        <input value={desc} onChange={e => setDesc(e.target.value)} maxLength={200}
+          placeholder={t("editLineDescPh")} style={{ ...inp, marginBottom: 16 }} />
 
         <label style={lbl}>{t("editLineSpread")}</label>
         <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
@@ -969,7 +978,7 @@ export default function OpexCheckbookPage() {
   // y la pantalla se actualiza con la línea que devuelve — sin recargar.
   const [editando, setEditando] = useState<{ acct: OpexAccount; line: OpexEntry } | null>(null);
   const [guardandoLinea, setGuardandoLinea] = useState(false);
-  async function guardarLinea(body: Record<string, number>) {
+  async function guardarLinea(body: Record<string, number | string>) {
     if (!scenarioId || !editando) return;
     setGuardandoLinea(true);
     try {
