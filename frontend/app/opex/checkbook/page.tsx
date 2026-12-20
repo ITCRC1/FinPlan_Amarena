@@ -1,7 +1,7 @@
 "use client";
 import { usePlanningScenario, usePlanningScenarioConUrl, sharedScenarioOr } from "@/lib/planningScenario";
 import { manejarPegado, numeroDeExcel, repartirPegado, celdasPegadas } from "@/lib/pegarGrilla";
-import { moverFoco, rumboDeTecla, tecleaUnNumero, ATTR_FILA, ATTR_COL, type Rumbo }
+import { moverFoco, rumboDeTecla, tecleaUnNumero, ATTR_FILA, ATTR_COL }
   from "@/lib/navegarGrilla";
 import { elegir } from "@/lib/escenarioPreferido";
 import { useMesesCerrados, CELDA_CERRADA, CABECERA_CERRADA, TITULO_CERRADO }
@@ -50,8 +50,102 @@ function fmtUsdTxt(v: string | number) {
   return "$" + n.toLocaleString("en-US", { maximumFractionDigits: 0 });
 }
 
-function NumCell({ value, onSave, cerrado, onPegar, fila, col }: {
-  value: string; onSave: (v: number) => void;
+/**
+ * Un número tecleado a mano, con el criterio de `numeroDeExcel` — pero `NaN`
+ * si no es un número. `numeroDeExcel` devuelve 0 ante cualquier cosa que no
+ * entienda, y para un pegado está bien; para lo que se teclea en una celda o
+ * en la ventana de la línea, «abc» guardaría un cero sin avisar.
+ */
+function numeroTecleado(s: string): number {
+  const t = s.trim();
+  if (!/\d/.test(t) || !/^[\s$₡€£()+\-.,%0-9]*$/.test(t)) return NaN;
+  return numeroDeExcel(t);
+}
+
+/**
+ * El `<input>` de una celda abierta. Se monta cada vez que la celda se abre,
+ * así que arranca siempre con lo que hay guardado (o con la tecla con la que
+ * se empezó a escribir) — nunca con lo que quedó de la vez anterior.
+ */
+function EditorCelda({ inicial, seleccionar, value, onSave, onIr, onCerrar, onPegar }: {
+  inicial: string;
+  /** Abierta con clic/Enter/Tab: todo seleccionado. Abierta tecleando: el cursor al final. */
+  seleccionar: boolean;
+  value: string;
+  onSave: (v: number) => void;
+  onIr: (paso: 1 | -1) => void;
+  /** `volverACelda`: Esc deja el foco en la celda para seguir con las flechas. */
+  onCerrar: (volverACelda?: boolean) => void;
+  onPegar?: (bloque: string[][]) => void;
+}) {
+  const [draft, setDraft] = useState(inicial);
+  // Tab, Enter, Esc y el pegado ya resolvieron: el blur que viene detrás (al
+  // desmontarse o al pasar el foco a la celda siguiente) no debe guardar otra vez.
+  const hecho = useRef(false);
+
+  /** Guarda solo si el número cambió: Tab por meses que no se tocan no escribe nada. */
+  function guardarSiCambio() {
+    // `parseFloat` no entiende lo que escribe un Excel en español: con `2,1`
+    // devuelve 2 y se come el decimal. `numeroDeExcel` ya resuelve la coma, el
+    // punto de miles, el signo de moneda y el negativo entre paréntesis — y es
+    // el mismo criterio con el que entra un bloque pegado, así que tipear y
+    // pegar no dan resultados distintos.
+    const t = draft.trim();
+    if (!t) return;
+    const n = numeroTecleado(t);
+    if (Number.isFinite(n) && Math.abs(n - (parseFloat(value) || 0)) > 0.0049) onSave(n);
+  }
+
+  return (
+    <input
+      autoFocus
+      onFocus={e => {
+        const el = e.target;
+        if (seleccionar) el.select();
+        else el.setSelectionRange(el.value.length, el.value.length);
+      }}
+      value={draft}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={() => { if (!hecho.current) { hecho.current = true; guardarSiCambio(); onCerrar(); } }}
+      onPaste={onPegar
+        ? e => manejarPegado(e, b => { hecho.current = true; onCerrar(); onPegar(b); })
+        : undefined}
+      onKeyDown={e => {
+        // Tab y Enter guardan y pasan al mes siguiente (Shift+Tab al anterior),
+        // ya abierto: se cargan los doce meses sin soltar el teclado.
+        // (owner 2026-12-20: «poder ajustar todos los meses y que guarde sin
+        // sobresaltos de la pantalla»).
+        if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          hecho.current = true;
+          guardarSiCambio();
+          onIr(e.shiftKey ? -1 : 1);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          hecho.current = true;
+          onCerrar(true);
+        }
+      }}
+      className="fin-input"
+      style={{ width: 80, textAlign: "right" }}
+    />
+  );
+}
+
+/**
+ * Celda de un mes. La abre y la cierra la línea (`activa`), no ella misma: así
+ * Tab o Enter guardan y pasan al mes siguiente sin soltar el teclado.
+ * Parada sobre la celda sin abrirla siguen valiendo las flechas, F2, Supr y
+ * empezar a escribir, como en Excel (`lib/navegarGrilla`).
+ */
+function NumCell({ value, activa, onAbrir, onSave, onIr, onCerrar, cerrado, onPegar, fila, col }: {
+  value: string;
+  activa: boolean;
+  onAbrir: () => void;
+  onSave: (v: number) => void;
+  /** Tras guardar: +1 al mes siguiente, −1 al anterior. `false` si no había a dónde ir. */
+  onIr: (paso: 1 | -1) => boolean;
+  onCerrar: () => void;
   /** El mes ya tiene actuales: se muestra, no se edita. */
   cerrado?: boolean;
   /** Un bloque pegado desde Excel, con esta celda como esquina. */
@@ -60,29 +154,23 @@ function NumCell({ value, onSave, cerrado, onPegar, fila, col }: {
   fila?: string;
   col?: number;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(money2(value));
+  /** La tecla con la que se empezó a escribir parado en la celda; `null` si se abrió de otra forma. */
+  const [tecleado, setTecleado] = useState<string | null>(null);
+  useEffect(() => { if (!activa) setTecleado(null); }, [activa]);
   const celda = useRef<HTMLTableCellElement>(null);
 
-  function commit() {
-    // `parseFloat` no entiende lo que escribe un Excel en español: con `2,1`
-    // devuelve 2 y se come el decimal. `numeroDeExcel` ya resuelve la coma, el
-    // punto de miles, el signo de moneda y el negativo entre paréntesis — y es
-    // el mismo criterio con el que entra un bloque pegado, así que tipear y
-    // pegar no dan resultados distintos.
-    const t = draft.trim();
-    if (t) onSave(numeroDeExcel(t));
-    setEditing(false);
-  }
-
-  /** Cierra el editor y deja el foco en la celda, lista para seguir moviéndose. */
-  function cerrar(mover?: Rumbo) {
-    setEditing(false);
+  /** Deja el foco en la celda, lista para seguir moviéndose con las flechas. */
+  function enfocarCelda() {
     const c = celda.current;
     if (!c) return;
     // El `<input>` se desmonta en este mismo render: sin el salto de turno el
     // foco se iría al `<body>` y la flecha siguiente no haría nada.
-    setTimeout(() => { if (mover ? !moverFoco(c, mover) : true) c.focus(); }, 0);
+    setTimeout(() => c.focus(), 0);
+  }
+
+  function abrir(tecla: string | null = null) {
+    setTecleado(tecla);
+    onAbrir();
   }
 
   /**
@@ -127,9 +215,9 @@ function NumCell({ value, onSave, cerrado, onPegar, fila, col }: {
       tabIndex={cerrado ? -1 : 0}
       {...{ [ATTR_FILA]: fila, [ATTR_COL]: col }}
       style={{ textAlign: "right", cursor: "text", padding: "2px 6px", minWidth: 78 }}
-      onClick={() => { setDraft(money2(value)); setEditing(true); }}
-      onPaste={editing ? undefined : pegar}
-      onKeyDown={editing ? undefined : e => {
+      onClick={() => { if (!activa) abrir(); }}
+      onPaste={activa ? undefined : pegar}
+      onKeyDown={activa ? undefined : e => {
         const rumbo = rumboDeTecla(e.key, e.shiftKey);
         if (rumbo) {
           // El `preventDefault` sólo si HAY a dónde ir: en el borde de la tabla
@@ -138,38 +226,178 @@ function NumCell({ value, onSave, cerrado, onPegar, fila, col }: {
           return;
         }
         if (e.key === "Enter" || e.key === "F2") {
-          e.preventDefault(); setDraft(money2(value)); setEditing(true); return;
+          e.preventDefault(); abrir(); return;
         }
         if (e.key === "Delete" || e.key === "Backspace") {
-          e.preventDefault(); onSave(0); return;
+          e.preventDefault(); if (parseFloat(value) || 0) onSave(0); return;
         }
         // Empezar a escribir abre el editor con ESE carácter, como en Excel.
         if (tecleaUnNumero(e)) {
-          e.preventDefault(); setDraft(e.key); setEditing(true);
+          e.preventDefault(); abrir(e.key);
         }
       }}
     >
-      {editing ? (
-        <input
-          autoFocus
-          value={draft}
-          onChange={e => setDraft(e.target.value)}
-          onBlur={commit}
-          onPaste={onPegar
-            ? e => manejarPegado(e, b => { setEditing(false); onPegar(b); })
-            : undefined}
-          onKeyDown={e => {
-            // Enter baja y Tab avanza, igual que una hoja de cálculo: guardar
-            // y quedarse quieto obliga a volver al mouse en cada celda.
-            if (e.key === "Enter")  { e.preventDefault(); commit(); cerrar("abajo"); }
-            if (e.key === "Tab")    { e.preventDefault(); commit(); cerrar(e.shiftKey ? "izq" : "der"); }
-            if (e.key === "Escape") { e.preventDefault(); cerrar(); }
-          }}
-          className="fin-input"
-          style={{ width: 80, textAlign: "right" }}
+      {activa ? (
+        <EditorCelda
+          inicial={tecleado ?? money2(value)}
+          seleccionar={tecleado === null}
+          value={value}
+          onSave={onSave}
+          // Sin mes siguiente dentro de la cuenta: se cierra y el foco queda en
+          // la celda, para seguir con las flechas.
+          onIr={paso => { if (!onIr(paso)) { onCerrar(); enfocarCelda(); } }}
+          onCerrar={volver => { onCerrar(); if (volver) enfocarCelda(); }}
+          onPegar={onPegar}
         />
       ) : fmtUsd(value)}
     </td>
+  );
+}
+
+/**
+ * Ventana para editar una línea completa: los doce meses a la vista, o un total
+ * repartido parejo. Un solo guardado para toda la línea.
+ * (owner 2026-12-20: «posicionarme en un detalle y que me dé la opción de poner
+ * el mes o que se haga dividido entre todos los meses… parecido a como se agrega
+ * una posición en payroll».)
+ *
+ * ⚠️ Los meses CERRADOS se muestran en gris, no se editan y **nunca se mandan**
+ * (el backend los rechaza con 409 y se perdería el guardado entero). «Repartir
+ * parejo» reparte el total solo entre los meses abiertos.
+ */
+function EditarLineaModal({ acct, line, meses, cerrado, busy, onClose, onSave }: {
+  acct: OpexAccount;
+  line: OpexEntry;
+  meses: string[];
+  /** ¿Este mes (1..12) ya tiene actuales? */
+  cerrado: (mes: number) => boolean;
+  busy: boolean;
+  onClose: () => void;
+  onSave: (body: Record<string, number>) => void;
+}) {
+  const t = useTranslations("opexCheckbook");
+  const tc = useTranslations("common");
+  const crc = (line.currency ?? "USD") === "CRC";
+  const actual = MONTH_KEYS.map(mk => parseFloat((crc ? line.crc_months?.[mk] : line.months[mk]) ?? "0") || 0);
+  const abiertos = MONTH_KEYS.map((_, i) => !cerrado(i + 1));
+  const nAbiertos = abiertos.filter(Boolean).length;
+  const [vals, setVals] = useState<string[]>(actual.map(v => money2(String(v))));
+  const [total, setTotal] = useState("");
+  // El mismo criterio que una celda tipeada o un bloque pegado (coma decimal,
+  // punto de miles, signo de moneda, negativo entre paréntesis).
+  const num = (s: string) => (String(s).trim() === "" ? 0 : numeroTecleado(s));
+  const nums = vals.map(num);
+  const malos = nums.map((v, i) => abiertos[i] && !Number.isFinite(v));
+  const suma = nums.reduce((a, b) => a + (Number.isFinite(b) ? b : 0), 0);
+  const simbolo = crc ? "₡" : "$";
+  const totalOk = total.trim() !== "" && Number.isFinite(num(total));
+
+  /** El total entre los meses ABIERTOS, a dos decimales; el último abierto se
+   *  queda con los centavos que sobran. Los cerrados no se tocan. */
+  function repartir() {
+    if (!totalOk || !nAbiertos) return;
+    const cent = Math.round(num(total) * 100);
+    const base = Math.trunc(cent / nAbiertos);
+    const ultimo = abiertos.lastIndexOf(true);
+    setVals(prev => prev.map((v, i) => !abiertos[i] ? v
+      : ((i === ultimo ? cent - base * (nAbiertos - 1) : base) / 100).toFixed(2)));
+  }
+
+  function guardar() {
+    // Solo los meses abiertos que cambiaron: lo que no se tocó no se escribe.
+    const body: Record<string, number> = {};
+    MONTH_KEYS.forEach((mk, i) => {
+      if (abiertos[i] && Math.abs(nums[i] - actual[i]) > 0.0049)
+        body[crc ? `crc_${mk}` : mk] = Math.round(nums[i] * 100) / 100;
+    });
+    if (!Object.keys(body).length) { onClose(); return; }
+    onSave(body);
+  }
+
+  const inp: React.CSSProperties = {
+    background: "var(--bg-input)", color: "var(--text-primary)",
+    border: "1px solid var(--border-medium)", borderRadius: 4,
+    padding: "6px 8px", fontSize: 13, width: "100%",
+  };
+  const lbl: React.CSSProperties = { fontSize: 11, color: "var(--text-secondary)", marginBottom: 4, display: "block" };
+  const puede = !malos.some(Boolean) && !busy && nAbiertos > 0;
+
+  return (
+    // Sin cerrar al hacer clic afuera: igual que la ventana de planilla, se cierra
+    // con Cancelar o Guardar (al seleccionar un monto y soltar el mouse afuera se
+    // perdía todo).
+    <div style={{
+      position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 50,
+      display: "flex", alignItems: "center", justifyContent: "center",
+    }}>
+      <div style={{
+        background: "var(--bg-surface)", border: "1px solid var(--border-medium)",
+        borderRadius: 8, padding: 20, width: 680, maxWidth: "94vw", maxHeight: "92vh", overflowY: "auto",
+      }}>
+        <h3 style={{ margin: "0 0 4px", fontSize: 16, color: "var(--text-primary)" }}>
+          {acct.account_code} — {acct.account_name}
+        </h3>
+        <p style={{ margin: "0 0 16px", fontSize: 12, color: "var(--text-secondary)" }}>
+          {t("editLineOf", { det: line.detail_code ?? "", desc: line.detail_desc || "—", moneda: crc ? "CRC" : "USD" })}
+        </p>
+
+        <label style={lbl}>{t("editLineSpread")}</label>
+        <div style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+          <input value={total} onChange={e => setTotal(e.target.value)} className="mono" inputMode="decimal"
+            disabled={!nAbiertos}
+            placeholder={`${simbolo}0.00`} style={{ ...inp, width: 180, textAlign: "right" }}
+            onKeyDown={e => { if (e.key === "Enter") repartir(); }} />
+          <button onClick={repartir} disabled={!totalOk || !nAbiertos} style={{
+            padding: "6px 14px", fontSize: 12.5, borderRadius: 5,
+            cursor: totalOk && nAbiertos ? "pointer" : "not-allowed",
+            background: "var(--bg-elevated)", color: "var(--text-primary)",
+            border: "1px solid var(--border-medium)" }}>{t("editLineSpreadBtn")}</button>
+        </div>
+
+        <label style={lbl}>{t("editLineMonths")}</label>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", gap: 8 }}>
+          {MONTH_KEYS.map((mk, i) => (
+            <div key={mk} title={abiertos[i] ? undefined : TITULO_CERRADO}>
+              <div style={{ fontSize: 10.5, color: "var(--text-secondary)", marginBottom: 2 }}>
+                {abiertos[i] ? meses[i] : `🔒 ${meses[i]}`}
+              </div>
+              <input value={vals[i]} className="mono" inputMode="decimal"
+                disabled={!abiertos[i]}
+                onFocus={e => e.target.select()}
+                onChange={e => setVals(prev => prev.map((v, k) => k === i ? e.target.value : v))}
+                style={{ ...inp, textAlign: "right", fontSize: 12.5,
+                  ...(abiertos[i] ? {} : CELDA_CERRADA),
+                  borderColor: malos[i] ? "var(--negative)" : "var(--border-medium)" }} />
+            </div>
+          ))}
+        </div>
+        <div style={{ marginTop: 12, fontSize: 12.5, color: "var(--text-secondary)", textAlign: "right" }}>
+          {t("editLineTotal")}{" "}
+          <b className="mono" style={{ color: "var(--text-primary)" }}>
+            {simbolo}{suma.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </b>
+          {"  ·  "}{t("editLineBefore")}{" "}
+          <span className="mono">
+            {simbolo}{actual.reduce((a, b) => a + b, 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </span>
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 20 }}>
+          <button onClick={onClose} disabled={busy} style={{
+            padding: "7px 14px", fontSize: 13, borderRadius: 5, cursor: "pointer",
+            background: "var(--bg-surface)", color: "var(--text-secondary)",
+            border: "1px solid var(--border-medium)" }}>{tc("cancel")}</button>
+          <button onClick={guardar} disabled={!puede}
+            style={{
+              padding: "7px 16px", fontSize: 13, borderRadius: 5, fontWeight: 600,
+              cursor: puede ? "pointer" : "not-allowed",
+              background: puede ? "var(--brand)" : "var(--bg-surface)",
+              color: puede ? "#fff" : "var(--text-disabled)", border: "none" }}>
+            {busy ? "…" : tc("save")}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -184,6 +412,7 @@ function AccountGroup({
   onSetDriver,
   refIngreso,
   onAddLines,
+  onEditarLinea,
   saving,
   addingLines,
   cerrado,
@@ -204,6 +433,8 @@ function AccountGroup({
    *  número que hay que creer (owner, 2026-12-02). */
   refIngreso?: Record<number, CostRevenueRef>;
   onAddLines: (acct: OpexAccount) => void;
+  /** Abre la ventana para editar la línea entera (doce meses o repartir). */
+  onEditarLinea: (acct: OpexAccount, line: OpexEntry) => void;
   saving: string | null;
   addingLines: string | null;   // account_code currently being extended
   /** ¿Este mes (1..12) ya tiene actuales? Lo decide el backend. */
@@ -236,6 +467,24 @@ function AccountGroup({
 
   const t = useTranslations("opexCheckbook");
   const isAdding = addingLines === acct.account_code;
+
+  // La celda abierta: línea y mes. Tab/Enter guardan y pasan al mes siguiente;
+  // después de diciembre sigue en enero de la línea de abajo, sin salirse de la
+  // cuenta. ⚠️ Los meses CERRADOS se saltean: no tienen editor (el backend los
+  // rechaza con 409) y caer en uno cortaría la carga a la mitad.
+  const [activa, setActiva] = useState<{ li: number; mi: number } | null>(null);
+  function ir(li: number, mi: number, paso: 1 | -1): boolean {
+    let l = li, m = mi;
+    for (let n = 0; n < 12 * acct.lines.length; n++) {
+      m += paso;
+      if (m > 11) { l += 1; m = 0; }
+      if (m < 0) { l -= 1; m = 11; }
+      if (l < 0 || l >= acct.lines.length) break;
+      if (!cerrado(m + 1)) { setActiva({ li: l, mi: m }); return true; }
+    }
+    setActiva(null);
+    return false;
+  }
 
   return (
     <>
@@ -299,6 +548,16 @@ function AccountGroup({
           </td>
           <td style={{ color: "var(--text-secondary)", fontSize: 11, maxWidth: 220 }}>
             {line.detail_desc || "—"}
+            <button
+              onClick={() => onEditarLinea(acct, line)}
+              title={t("editLineHint")}
+              style={{
+                marginLeft: 6, padding: "1px 5px", borderRadius: 3, cursor: "pointer",
+                fontSize: 10, background: "transparent", color: "var(--text-secondary)",
+                border: "1px solid var(--border-medium)",
+              }}>
+              ✎
+            </button>
             <button
               onClick={() => onToggleMoneda(line)}
               title={(line.currency ?? "USD") === "CRC"
@@ -367,6 +626,10 @@ function AccountGroup({
                 value={line.crc_months?.[mk] ?? "0"}
                 cerrado={cerrado(mi + 1)}
                 fila={line.id} col={mi}
+                activa={activa?.li === li && activa?.mi === mi}
+                onAbrir={() => setActiva({ li, mi })}
+                onCerrar={() => setActiva(a => (a?.li === li && a?.mi === mi) ? null : a)}
+                onIr={paso => ir(li, mi, paso)}
                 onSave={v => onSaveEntry(line, `crc_${mk}`, v)}
                 onPegar={b => pegarDesde(li, mi, b)}
               />
@@ -376,6 +639,10 @@ function AccountGroup({
                 value={line.months[mk] ?? "0"}
                 cerrado={cerrado(mi + 1)}
                 fila={line.id} col={mi}
+                activa={activa?.li === li && activa?.mi === mi}
+                onAbrir={() => setActiva({ li, mi })}
+                onCerrar={() => setActiva(a => (a?.li === li && a?.mi === mi) ? null : a)}
+                onIr={paso => ir(li, mi, paso)}
                 onSave={v => onSaveEntry(line, mk, v)}
                 onPegar={b => pegarDesde(li, mi, b)}
               />
@@ -485,12 +752,20 @@ export default function OpexCheckbookPage() {
     }).catch(() => { /* sin depts para este escenario */ });
   }, [scenarioId]);
 
-  const loadDept = useCallback(async (deptCode: string) => {
+  /**
+   * `silencioso`: la recarga que sigue a un cambio hecho desde la tabla (p. ej.
+   * «+10 líneas»). **No** esconde la tabla ni vuelve a decidir qué cuentas van
+   * abiertas. Si pusiera «Cargando…» en lugar de la tabla, la página se encoge,
+   * el navegador vuelve arriba y las cuentas cerradas a mano se reabren (owner
+   * 2026-12-20 en CWL: «pongo enero y brinca… y va al principio de la pantalla»).
+   */
+  const loadDept = useCallback(async (deptCode: string, silencioso = false) => {
     if (!scenarioId) return;
-    setDeptLoading(true);
+    if (!silencioso) setDeptLoading(true);
     try {
       const cb = await getOpexDeptCheckbook(scenarioId, deptCode);
       setCheckbook(cb);
+      if (silencioso) return;
       // Abre TODAS las cuentas, no solo las que ya tienen monto.
       //
       // Antes abria unicamente las de total anual > 0, y el criterio se
@@ -502,7 +777,7 @@ export default function OpexCheckbookPage() {
       // «Colapsar todo» sigue ahi para la vista de repaso.
       setExpanded(new Set(cb.accounts.map(a => a.account_code)));
     } finally {
-      setDeptLoading(false);
+      if (!silencioso) setDeptLoading(false);
     }
   }, [scenarioId]);
 
@@ -684,9 +959,26 @@ export default function OpexCheckbookPage() {
     setAddingLines(acct.account_code);
     try {
       await addOpexLines(scenarioId, selectedDept, acct.account_code, acct.account_name, 10);
-      await loadDept(selectedDept);
+      await loadDept(selectedDept, true);
     } finally {
       setAddingLines(null);
+    }
+  }
+
+  // La ventana de una línea entera (✎). Un solo PUT con los meses que cambiaron,
+  // y la pantalla se actualiza con la línea que devuelve — sin recargar.
+  const [editando, setEditando] = useState<{ acct: OpexAccount; line: OpexEntry } | null>(null);
+  const [guardandoLinea, setGuardandoLinea] = useState(false);
+  async function guardarLinea(body: Record<string, number>) {
+    if (!scenarioId || !editando) return;
+    setGuardandoLinea(true);
+    try {
+      aplicarLineas([await updateOpexEntry(scenarioId, editando.line.id, body)]);
+      setEditando(null);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : tc("error"));
+    } finally {
+      setGuardandoLinea(false);
     }
   }
 
@@ -958,6 +1250,18 @@ export default function OpexCheckbookPage() {
         </div>
       )}
 
+      {editando && (
+        <EditarLineaModal
+          acct={editando.acct}
+          line={editando.line}
+          meses={MONTHS}
+          cerrado={cerrado}
+          busy={guardandoLinea}
+          onClose={() => setEditando(null)}
+          onSave={guardarLinea}
+        />
+      )}
+
       {/* Checkbook table */}
       {!loading && !error && !deptLoading && checkbook && checkbook.accounts.length > 0 && (
         <div className="fin-sticky" style={{ overflowX: "auto" }}>
@@ -1002,6 +1306,7 @@ export default function OpexCheckbookPage() {
                   onSetDriver={handleSetDriver}
                   refIngreso={checkbook?.revenue_reference}
                   onAddLines={handleAddLines}
+                  onEditarLinea={(a, l) => setEditando({ acct: a, line: l })}
                   saving={saving}
                   addingLines={addingLines}
                   cerrado={cerrado}
