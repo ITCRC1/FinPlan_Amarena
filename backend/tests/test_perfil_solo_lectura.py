@@ -52,8 +52,10 @@ def test_todo_router_de_datos_lleva_la_guarda_completa():
     # y los que declaran su guarda aparte.
     # Los `consolidado_*` (Rooms, posiciones y checkbooks del Excel en vivo)
     # usan la misma llave de solo lectura que el consolidado.
+    # `consolidado_mapeo_router` (mapeo de cuentas y versiones para el libro de
+    # cierre de contabilidad) va por la MISMA llave de solo lectura.
     permitidos = ("auth_router", "consolidado_router", "consolidado_rooms_router",
-                  "consolidado_planilla_router")
+                  "consolidado_planilla_router", "consolidado_mapeo_router")
     for ln in sin_guarda:
         assert any(p in ln for p in permitidos), (
             f"router montado sin _guard y no está en la lista de públicos: {ln}")
