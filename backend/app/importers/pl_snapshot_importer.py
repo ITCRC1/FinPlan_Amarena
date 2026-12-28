@@ -149,8 +149,18 @@ def _parse_version(label: str) -> tuple[str | None, int | None]:
 
 
 def _pick_pl_sheet(wb):
-    """Elige la hoja del P&L Summary: la que tiene 'REVENUE' en la columna de
-    rótulos (col 4). iter_rows acotado (read_only-friendly). Fallback: activa."""
+    """Elige la hoja del P&L Summary: primero por NOMBRE (`Detalle`, que es como
+    el sistema nombra su plantilla), si no la que tiene 'REVENUE' en la columna
+    de rótulos (col 4). iter_rows acotado (read_only-friendly). Fallback: activa.
+
+    El nombre va primero por lo mismo que en `gl_detail_importer`: el libro de
+    cierre trae varias hojas y el fallback `wb.active` puede caer en cualquiera
+    (la guía, por ejemplo), lo que da un P&L vacío sin un solo error.
+    """
+    from app.importers.gl_detail_importer import hoja_por_nombre
+    nombrada = hoja_por_nombre(wb)
+    if nombrada is not None:
+        return nombrada
     for ws in wb.worksheets:
         for r in ws.iter_rows(min_row=10, max_row=42, max_col=LABEL_COL, values_only=True):
             v = r[LABEL_COL - 1] if len(r) >= LABEL_COL else None

@@ -29,6 +29,7 @@ from decimal import Decimal
 import openpyxl
 
 from app.importers.verificacion import codigo_de_verificacion as _codigo_de_verificacion
+import unicodedata
 
 LABEL_COL = 4
 DEPT_COL = 2
@@ -733,11 +734,47 @@ def consolidate_block(blk: dict, mappings: list[dict], report_lines: list[dict],
     return {"lines": lines, "stats": stats}
 
 
+def hoja_por_nombre(wb, nombre: str = "detalle"):
+    """La hoja que se llama `nombre`, si existe. Compara sin tildes ni mayúsculas.
+
+    ⚠️ **El nombre manda sobre la heurística, y es a propósito** (owner,
+    2026-12-26: *«yo subo el mismo archivo y el upload sabe que tiene que agarrar
+    el que dice detalle»*).
+
+    La heurística de abajo elige la hoja que más cuentas logra mapear. Eso está
+    bien para un archivo de una sola hoja, pero el libro de cierre de
+    contabilidad trae además `Cuentas GL` — **1.117 filas con cuenta y
+    departamento**, el mapeo entero. Esa hoja puede ganarle a la buena por
+    cantidad, y entonces se importa el CATÁLOGO en vez del mes: no falla, no
+    avisa, y deja el mes lleno de cuentas en cero.
+
+    La plantilla que genera el sistema siempre nombra su hoja `Detalle`, así que
+    respetar el nombre es a la vez más seguro y más predecible que contar filas.
+    """
+    objetivo = "".join(c for c in unicodedata.normalize("NFD", nombre.strip().lower())
+                       if unicodedata.category(c) != "Mn")
+    for ws in wb.worksheets:
+        actual = "".join(c for c in unicodedata.normalize("NFD", (ws.title or "").strip().lower())
+                         if unicodedata.category(c) != "Mn")
+        if actual == objetivo:
+            return ws
+    return None
+
+
 def _pick_gl_sheet(wb):
-    """Elige la hoja con detalle GL: se PRUEBA cada hoja con el parser y se queda
-    con la que mapea más cuentas a departamento (menos 'nodept'). Así funciona
-    tanto si el detalle está en la hoja del P&L (debajo del resumen) como en una
-    hoja aparte ('Data'), sin depender del layout de columnas."""
+    """Elige la hoja con detalle GL. Primero por NOMBRE (`Detalle`); si no la hay,
+    se PRUEBA cada hoja con el parser y se queda con la que mapea más cuentas a
+    departamento (menos 'nodept'). Así funciona tanto si el detalle está en la
+    hoja del P&L (debajo del resumen) como en una hoja aparte ('Data'), sin
+    depender del layout de columnas."""
+    nombrada = hoja_por_nombre(wb)
+    if nombrada is not None:
+        filas = list(nombrada.iter_rows(values_only=True, max_col=300))
+        ancho = max((len(r) for r in filas), default=0)
+        # Solo si de verdad trae detalle: una hoja «Detalle» vacía no debe
+        # tapar a la que sí lo tiene.
+        if ancho >= FIRST_DATA_COL and _count_gl_mapped(filas, ancho) > 0:
+            return nombrada
     best, best_mapped = None, -1
     for ws in wb.worksheets:
         rows = list(ws.iter_rows(values_only=True, max_col=300))
