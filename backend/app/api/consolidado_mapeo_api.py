@@ -196,21 +196,6 @@ async def consolidado_cierre_plantilla(
         if bloque and mes:
             columnas.append({"col": c, "bloque": str(bloque), "mes": str(mes)})
 
-    verificacion = [
-        {"fila": r, "tipo": celda(r, 1), "bloquea": celda(r, 2), "seccion": celda(r, 3),
-         "codigo": celda(r, 4), "concepto": celda(r, 5)}
-        for r in range(1, 13) if celda(r, 4)
-    ]
-    # Los MESES de cada fila, además de los rótulos.
-    #
-    # Sin esto el libro de cierre arma una hoja `Detalle` con los otros once
-    # meses en blanco. Subirla con el alcance del año entero borraría el resto
-    # del año; y aunque se suba un solo mes, quien la abre no tiene con qué
-    # comparar lo que está por escribir. El sistema ya sabe lo que tiene: que lo
-    # diga.
-    #
-    # Se devuelve en orden de mes (1..12) del bloque de destino, que es el único
-    # que trae la plantilla de una versión.
     col_de_mes = {}
     for c in columnas:
         try:
@@ -226,6 +211,28 @@ async def consolidado_cierre_plantilla(
             salida.append(float(v) if isinstance(v, (int, float)) else None)
         return salida
 
+    # El bloque de control, TAMBIÉN con sus doce meses.
+    #
+    # Sin los montos, el libro de cierre se queda con los de un solo mes
+    # clavados y el control deja de servir: contra el mes equivocado bloquea
+    # siempre, y contra un mes vacío no bloquea nunca — que es peor, porque una
+    # corrección entra sin que nadie la mire. Tres de estas filas están marcadas
+    # «bloquea»: son la última red antes de escribir.
+    verificacion = [
+        {"fila": r, "tipo": celda(r, 1), "bloquea": celda(r, 2), "seccion": celda(r, 3),
+         "codigo": celda(r, 4), "concepto": celda(r, 5), "montos": montos(r)}
+        for r in range(1, 13) if celda(r, 4) and str(celda(r, 4)).startswith("VER_")
+    ]
+    # Los MESES de cada fila, además de los rótulos.
+    #
+    # Sin esto el libro de cierre arma una hoja `Detalle` con los otros once
+    # meses en blanco. Subirla con el alcance del año entero borraría el resto
+    # del año; y aunque se suba un solo mes, quien la abre no tiene con qué
+    # comparar lo que está por escribir. El sistema ya sabe lo que tiene: que lo
+    # diga.
+    #
+    # Se devuelve en orden de mes (1..12) del bloque de destino, que es el único
+    # que trae la plantilla de una versión.
     cuerpo = [
         {"fila": r, "clase": celda(r, 1), "linea_pl": celda(r, 2),
          "departamento": celda(r, 3), "cuenta": None if celda(r, 4) is None else str(celda(r, 4)),
