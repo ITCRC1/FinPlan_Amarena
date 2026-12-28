@@ -144,3 +144,77 @@ async def consolidado_cierre_versiones(
             "etiqueta": f"{e.type.title()} · {e.version} · {e.year}",
         } for e in filas],
     }
+
+
+@router.get("/consolidado/cierre/plantilla/")
+async def consolidado_cierre_plantilla(
+    scenario_id: str = Query(..., description="Versión a la que se va a subir"),
+    month: int = Query(0, ge=0, le=12, description="0 = los 12 meses; 1..12 = solo ese mes"),
+    quien: str = Depends(lector_del_consolidado),
+):
+    """La plantilla de Detalle **como datos**, para el libro de cierre.
+
+    ⚠️ **No arma las filas por su cuenta: baja la plantilla de verdad y la lee.**
+
+    Armarlas aparte sería una segunda lectura «que hace lo mismo», y el día que
+    una de las dos cambie el libro de contabilidad ofrecería cuentas que el
+    importador no espera —o se saltaría cuentas donde hay que digitar— sin que
+    nada falle. La plantilla tiene reglas que no son obvias (un departamento
+    hijo se pliega en la madre, un departamento listado recibe solo SUS cuentas,
+    el crédito de allocation va a su propio bloque, las cuentas sin movimiento
+    igual aparecen para poder escribir en ellas). Duplicar eso es garantizar que
+    se separen.
+
+    Cuesta generar un xlsx y volver a leerlo. Vale la pena: así no pueden diferir.
+    """
+    from io import BytesIO
+    import openpyxl
+    from app.api.scenarios_api import export_scenario_detail
+    from app.db import get_db
+
+    async for db in get_db():
+        resp = await export_scenario_detail(scenario_id, month, db)
+        break
+
+    wb = openpyxl.load_workbook(BytesIO(resp.body), read_only=True)
+    ws = wb["Detalle"]
+    filas = [list(r) for r in ws.iter_rows(values_only=True)]
+    wb.close()
+
+    MES_ROW, HDR_ROW, NMETA = 14, 15, 5
+
+    def celda(r, c):
+        return filas[r - 1][c - 1] if r - 1 < len(filas) and c - 1 < len(filas[r - 1]) else None
+
+    # Qué columna es cada (bloque, mes), leído de las dos filas de encabezado.
+    columnas = []
+    ancho = max((len(f) for f in filas), default=0)
+    for c in range(NMETA + 1, ancho + 1):
+        bloque, mes = celda(HDR_ROW, c), celda(MES_ROW, c)
+        if bloque and mes:
+            columnas.append({"col": c, "bloque": str(bloque), "mes": str(mes)})
+
+    verificacion = [
+        {"fila": r, "tipo": celda(r, 1), "bloquea": celda(r, 2), "seccion": celda(r, 3),
+         "codigo": celda(r, 4), "concepto": celda(r, 5)}
+        for r in range(1, 13) if celda(r, 4)
+    ]
+    cuerpo = [
+        {"fila": r, "clase": celda(r, 1), "linea_pl": celda(r, 2),
+         "departamento": celda(r, 3), "cuenta": None if celda(r, 4) is None else str(celda(r, 4)),
+         "nombre": celda(r, 5)}
+        for r in range(HDR_ROW + 1, len(filas) + 1) if celda(r, 4) is not None
+    ]
+    return {
+        "contrato": CONTRATO,
+        "hotel_id": HOTEL_ID,
+        "hotel_name": HOTEL_NAME,
+        "scenario_id": scenario_id,
+        "month": month,
+        "fila_meses": MES_ROW,
+        "fila_encabezado": HDR_ROW,
+        "columnas_meta": NMETA,
+        "columnas": columnas,
+        "verificacion": verificacion,
+        "filas": cuerpo,
+    }
