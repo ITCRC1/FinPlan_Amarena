@@ -182,6 +182,8 @@ async def consolidado_cierre_plantilla(
     wb.close()
 
     MES_ROW, HDR_ROW, NMETA = 14, 15, 5
+    MESES_EN = ["January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December"]
 
     def celda(r, c):
         return filas[r - 1][c - 1] if r - 1 < len(filas) and c - 1 < len(filas[r - 1]) else None
@@ -199,10 +201,35 @@ async def consolidado_cierre_plantilla(
          "codigo": celda(r, 4), "concepto": celda(r, 5)}
         for r in range(1, 13) if celda(r, 4)
     ]
+    # Los MESES de cada fila, además de los rótulos.
+    #
+    # Sin esto el libro de cierre arma una hoja `Detalle` con los otros once
+    # meses en blanco. Subirla con el alcance del año entero borraría el resto
+    # del año; y aunque se suba un solo mes, quien la abre no tiene con qué
+    # comparar lo que está por escribir. El sistema ya sabe lo que tiene: que lo
+    # diga.
+    #
+    # Se devuelve en orden de mes (1..12) del bloque de destino, que es el único
+    # que trae la plantilla de una versión.
+    col_de_mes = {}
+    for c in columnas:
+        try:
+            col_de_mes[MESES_EN.index(c["mes"]) + 1] = c["col"]
+        except ValueError:
+            continue
+
+    def montos(r):
+        salida = []
+        for mes in range(1, 13):
+            c = col_de_mes.get(mes)
+            v = celda(r, c) if c else None
+            salida.append(float(v) if isinstance(v, (int, float)) else None)
+        return salida
+
     cuerpo = [
         {"fila": r, "clase": celda(r, 1), "linea_pl": celda(r, 2),
          "departamento": celda(r, 3), "cuenta": None if celda(r, 4) is None else str(celda(r, 4)),
-         "nombre": celda(r, 5)}
+         "nombre": celda(r, 5), "montos": montos(r)}
         for r in range(HDR_ROW + 1, len(filas) + 1) if celda(r, 4) is not None
     ]
     return {
