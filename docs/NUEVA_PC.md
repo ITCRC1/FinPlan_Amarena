@@ -209,7 +209,7 @@ la carpeta local, no con un push. Empujar a GitHub pone el código a salvo, pero
 
 | Servicio | Desde dónde se sube |
 |---|---|
-| `FinPlan_Amarena-Backend` | `backend/` |
+| `FinPlan_Amarena-Backend` | **la raíz del repo** |
 | `FinPlan-Amarena-Frontend` | `frontend/` |
 | `FinPlan_Oxygen Backend` | `backend/` |
 | `FinPlan_Oxygen` (front) | **la raíz del repo** |
@@ -217,6 +217,22 @@ la carpeta local, no con un push. Empujar a GitHub pone el código a salvo, pero
 | `FinPlan_Gardens_Frontend` | `frontend/` |
 | `FinPlan_CWL_Backend` | `backend/` |
 | `FinPlanCWL_Frontend` | `frontend/` |
+
+> ⚠️ **Corregido el 2026-12-28: Amarena backend se sube desde la RAÍZ, no desde
+> `backend/`.** Acá decía `backend/` y falló tres veces seguidas. El servicio
+> tiene `rootDirectory: /backend` configurado, así que subiendo desde `backend/`
+> Railway busca `backend/backend` y el build muere con `Failed to read app
+> source directory`.
+>
+> **Y el error es difícil de ver**: `railway logs --build` SIN un id de
+> despliegue devuelve los del último build **exitoso**, no los del que acaba de
+> fallar. Leyéndolos parece que el build pasó y que lo que falla es el arranque,
+> que es exactamente la pista equivocada. Pedí siempre el id:
+> `railway logs -b <id>`.
+>
+> El `.railwayignore` de la raíz ya lo decía («`railway up` sube ESTA carpeta
+> entera»); existe justamente porque se sube desde ahí.
+
 
 Subir desde la carpeta equivocada falla con `railpack prepare exited with an
 error`, que no menciona directorios y cuesta encontrar. El despliegue anterior
