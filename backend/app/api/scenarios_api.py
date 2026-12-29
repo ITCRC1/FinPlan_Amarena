@@ -556,12 +556,28 @@ async def mark_current_forecast(scenario_id: str, db: AsyncSession = Depends(get
 
 async def _clone_scenario_data(db, source_id: str, new: Scenario) -> None:
     """Copia al escenario `new` (ya flushed) el TC + todos los datasets de planning
-    y el snapshot P&L del origen. Usado por snapshot mensual y rollover Budget→Forecast."""
-    rates = (await db.execute(
-        select(ExchangeRate).where(ExchangeRate.scenario_id == source_id))).scalars().all()
-    for r in rates:
-        db.add(ExchangeRate(id=str(uuid.uuid4()), scenario_id=new.id, hotel_id=new.hotel_id,
-                            month=r.month, year=r.year, tc_crc_usd=r.tc_crc_usd))
+    y el snapshot P&L del origen. Usado por snapshot mensual y rollover Budget→Forecast.
+
+    ⚠️ Esta función copia EXACTAMENTE lo mismo que `copy_scenario_data`, y con las
+    mismas dos reglas. Que no las tuviera fue el defecto, y de los caros: el total
+    seguía siendo un número, nadie veía un error, y la plata estaba mal.
+
+    1. **El TC se copia UNA vez.** `ExchangeRate` ya viaja dentro de
+       `COPY_DATASETS["rates"]`. Copiarlo además a mano dejaba **24 filas de TC**
+       donde van 12 — dos tipos de cambio para el mismo mes, y cuál gana lo decide
+       un `.first()` sin orden.
+
+    2. **`PayrollConceptEntry` se reapunta a la posición nueva.** Sin el remapeo,
+       los conceptos quedaban colgando de las posiciones del ORIGEN; después
+       «Recalcular» creaba los suyos para las posiciones propias y la planilla
+       quedaba **contada dos veces**. Medido en producción al crear el Forecast
+       2027: 912 entradas donde van 456, y el resultado neto $495.313,75 peor —
+       exactamente el total de la planilla del año.
+
+    Un concepto cuya posición no viajó se omite, en vez de dejarlo colgando de
+    otro escenario.
+    """
+    pos_map: dict[str, str] = {}     # posición vieja → posición nueva
     for models in COPY_DATASETS.values():
         for Model in models:
             rows = (await db.execute(
@@ -570,8 +586,18 @@ async def _clone_scenario_data(db, source_id: str, new: Scenario) -> None:
             for row in rows:
                 data = {c: getattr(row, c) for c in cols}
                 data["scenario_id"] = new.id
+                if "hotel_id" in cols and getattr(new, "hotel_id", None):
+                    data["hotel_id"] = new.hotel_id
+                new_id = str(uuid.uuid4())
                 if "id" in cols:
-                    data["id"] = str(uuid.uuid4())
+                    data["id"] = new_id
+                if Model is PayrollPosition:
+                    pos_map[row.id] = new_id
+                elif Model is PayrollConceptEntry:
+                    nuevo = pos_map.get(row.position_id)
+                    if nuevo is None:
+                        continue
+                    data["position_id"] = nuevo
                 db.add(Model(**data))
 
 
