@@ -56,3 +56,16 @@ backend/scripts/_verif_salida.json
 # escribe y no viajan a git: un secreto commiteado queda en el historial.
 scripts/finplan.credentials.json
 scripts/.finplan.tokens.json
+
+# Libros con consultas EN VIVO a FinPlan.
+#
+# ⚠️ Llevan la llave de solo lectura en texto plano —en la celda de la hoja
+# Inicio y dentro del código M de Power Query—. Este repositorio es PÚBLICO:
+# commitearlos publica la llave en internet, y un secreto que entró al
+# historial de git queda ahí para siempre aunque después se borre el archivo.
+#
+# Viven en Claude-Borradores y en la carpeta del proyecto, no en git.
+Amarena_Cierre-GL_mensual.xlsx
+Amarena_Budget Package 2027 - FINAL.xlsx
+Amarena_Master File Monthly October 2026 - FINAL.xlsx
+
