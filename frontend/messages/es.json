@@ -472,7 +472,15 @@
       "scenarios": "Escenarios",
       "sub": "Enllavada: 1 = bloqueada para edición · Corte actuales: mes hasta el que el actual pisa al forecast (vacío = ninguno)",
       "title": "Escenarios · inventario de versiones"
-    }
+    },
+    "hideBtn": "Esconder",
+    "showBtn": "Mostrar",
+    "hideTitle": "Sacarlo de esta lista. No lo borra: sigue en los selectores del resto del sistema.",
+    "showTitle": "Volver a mostrarlo en esta lista.",
+    "hiddenShow": "Ver {n} escondidos",
+    "hiddenHide": "Ocultar los {n} escondidos",
+    "hiddenNote": "Esconder es solo de esta lista: siguen en P&L, Comparar y Cierre de Mes.",
+    "hideFailed": "No se pudo cambiar. ¿Tu perfil puede editar?"
   },
   "cashflow": {
     "anchorTo": "Anclar al cierre de",

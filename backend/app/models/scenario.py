@@ -50,6 +50,14 @@ class Scenario(Base):
     # (the revenue engine); 'checkbook' = read direct USD amounts from RevenueEntry
     # (KPIs come from ScenarioStat). Default keeps existing scenarios on drivers.
     revenue_source: Mapped[str] = mapped_column(String(12), default="drivers")
+    # ¿Se dibuja en la lista de Escenarios?
+    #
+    # ⚠️ Esconder NO borra ni bloquea: el escenario sigue entero y sigue
+    # apareciendo en TODOS los selectores del resto del sistema. Lo único que
+    # cambia es si ocupa un renglón en esa pantalla, que había crecido a más de
+    # treinta filas. Owner, 2026-12-28, lo quiso así: escondido en todas partes,
+    # el que necesite uno no lo encuentra y no sabe por qué.
+    oculto: Mapped[bool] = mapped_column(Boolean, default=False)
     source_file: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     created_by: Mapped[str] = mapped_column(String(100), default="")

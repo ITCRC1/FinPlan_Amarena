@@ -6,6 +6,7 @@ import {
   getScenarios, createScenario, copyScenarioFrom, setSourceMode, setRevenueSource,
   setActualsThrough, markCurrentForecast, snapshotForecastMonth, budgetToForecastCurrent,
   renameScenario, deleteScenario, setScenarioStatus, ensureWorkingBudgets,
+  setScenarioOculto,
   getCopyInventory,
   type Scenario,
 } from "@/lib/api";
@@ -146,9 +147,38 @@ export default function ScenariosPage() {
 
   const current = scenarios.find(s => s.type === "FORECAST" && s.is_current_forecast);
   const SNAP_VERSIONS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  const isMonthlySnap = (s: Scenario) => s.type === "FORECAST" && SNAP_VERSIONS.includes(s.version);
-  const mainScenarios = scenarios.filter(s => !isMonthlySnap(s));
-  const monthlySnaps = scenarios.filter(isMonthlySnap);
+  //: Las fotos mensuales también se crean con el mes en español —así están las
+  //: doce del Forecast 2027—. Cuando la lista sólo tenía los nombres en inglés,
+  //: esas doce caían en la tabla principal y la llenaban.
+  const SNAP_VERSIONS_ES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio",
+                            "Julio","Agosto","Setiembre","Septiembre","Octubre","Noviembre","Diciembre"];
+  const isMonthlySnap = (s: Scenario) => s.type === "FORECAST"
+    && (SNAP_VERSIONS.includes(s.version) || SNAP_VERSIONS_ES.includes(s.version));
+
+  // ⚠️ Esconder es de la PANTALLA, no del escenario: el que está escondido
+  // sigue entero y sigue en todos los selectores del resto del sistema. Por eso
+  // el contador de abajo dice cuántos hay y deja verlos de un clic — una lista
+  // que esconde sin decir cuánto esconde se lee como la lista completa.
+  const [verOcultos, setVerOcultos] = useState(false);
+  const visible = (s: Scenario) => verOcultos || !s.oculto;
+  const todosMain = scenarios.filter(s => !isMonthlySnap(s));
+  const todosSnaps = scenarios.filter(isMonthlySnap);
+  const mainScenarios = todosMain.filter(visible);
+  const monthlySnaps = todosSnaps.filter(visible);
+  const nOcultos = scenarios.filter(s => s.oculto).length;
+
+  const toggleOculto = async (s: Scenario) => {
+    const nuevo = !s.oculto;
+    setScenarios(prev => prev.map(x => x.id === s.id ? { ...x, oculto: nuevo } : x));
+    try {
+      await setScenarioOculto(s.id, nuevo);
+    } catch {
+      // Si el backend lo rechaza (un `viewer` recibe 403), la fila vuelve a
+      // donde estaba en vez de quedar mintiendo en pantalla.
+      setScenarios(prev => prev.map(x => x.id === s.id ? { ...x, oculto: !nuevo } : x));
+      setError(t("hideFailed"));
+    }
+  };
   const [showSnaps, setShowSnaps] = useState(false);
   const [snapMonth, setSnapMonth] = useState(0);
   const effSnapMonth = snapMonth || current?.actuals_through || 0;
@@ -378,6 +408,16 @@ export default function ScenariosPage() {
         </div>
       )}
 
+      {nOcultos > 0 && (
+        <div style={{ margin: "14px 0 8px", fontSize: 13, color: "var(--text-secondary)" }}>
+          <button onClick={() => setVerOcultos(v => !v)}
+            style={{ background: "transparent", border: "1px solid var(--border-medium)", borderRadius: 4, padding: "4px 10px", fontSize: 12, cursor: "pointer", color: "var(--text-secondary)" }}>
+            {verOcultos ? t("hiddenHide", { n: nOcultos }) : t("hiddenShow", { n: nOcultos })}
+          </button>
+          <span style={{ marginLeft: 10, fontSize: 12 }}>{t("hiddenNote")}</span>
+        </div>
+      )}
+
       {loading ? (
         <div style={{ color: "var(--text-secondary)", padding: 24 }}>{tCom("loading")}</div>
       ) : (
@@ -457,6 +497,11 @@ export default function ScenariosPage() {
                   ) : isProtected(s) ? (
                     <span title={t("protectedHint")} style={{ marginRight: 10, fontSize: 12 }}>🔒</span>
                   ) : null}
+                  <button onClick={() => toggleOculto(s)} disabled={busy}
+                    title={s.oculto ? t("showTitle") : t("hideTitle")}
+                    style={{ fontSize: 11, marginRight: 10, padding: "2px 8px", cursor: "pointer", background: "transparent", border: "1px solid var(--border-medium)", borderRadius: 4, color: "var(--text-secondary)" }}>
+                    {s.oculto ? t("showBtn") : t("hideBtn")}
+                  </button>
                   <a href={`/pl/full`} style={{ fontSize: 12, color: "var(--brand)", textDecoration: "none" }}>{t("viewPL")}</a>
                 </td>
               </tr>

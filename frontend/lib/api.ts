@@ -348,6 +348,9 @@ export interface Scenario {
   is_locked: boolean;
   actuals_through: number;  // 0=none, 1-12=month through which actuals override forecast
   is_current_forecast?: boolean;  // el Forecast "Current" (target de uploads + auto-cut)
+  /** ¿Se esconde en la LISTA de Escenarios? No borra ni bloquea: el escenario
+   *  sigue entero y sigue en todos los selectores del resto del sistema. */
+  oculto?: boolean;
   source_mode?: string;    // "imported" | "checkbook"
   revenue_source?: string; // "drivers" | "checkbook"
   created_by?: string;
@@ -412,6 +415,16 @@ export async function markCurrentForecast(
 ): Promise<{ id: string; is_current_forecast: boolean }> {
   return apiFetch<{ id: string; is_current_forecast: boolean }>(
     `/scenarios/${scenarioId}/mark-current/`,
+    { method: "PATCH" },
+  );
+}
+
+export async function setScenarioOculto(
+  scenarioId: string,
+  oculto: boolean,
+): Promise<{ id: string; oculto: boolean }> {
+  return apiFetch<{ id: string; oculto: boolean }>(
+    `/scenarios/${scenarioId}/oculto/?oculto=${oculto}`,
     { method: "PATCH" },
   );
 }

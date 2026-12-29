@@ -472,7 +472,15 @@
       "scenarios": "Scenarios",
       "sub": "Locked: 1 = blocked for editing · Actuals cut-off: month through which the actual overrides the forecast (empty = none)",
       "title": "Scenarios · version inventory"
-    }
+    },
+    "hideBtn": "Hide",
+    "showBtn": "Show",
+    "hideTitle": "Take it off this list. It is not deleted: it stays in the rest of the system's pickers.",
+    "showTitle": "Show it on this list again.",
+    "hiddenShow": "Show {n} hidden",
+    "hiddenHide": "Hide the {n} hidden ones",
+    "hiddenNote": "Hiding only affects this list: they stay in P&L, Compare and Month-End.",
+    "hideFailed": "Could not change it. Can your profile edit?"
   },
   "cashflow": {
     "anchorTo": "Anchor to the close of",

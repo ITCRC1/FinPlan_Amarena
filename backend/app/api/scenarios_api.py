@@ -536,6 +536,31 @@ async def update_actuals_through(
     return {"id": scenario_id, "actuals_through": scenario.actuals_through}
 
 
+@router.patch("/scenarios/{scenario_id}/oculto/")
+async def set_scenario_oculto(
+    scenario_id: str,
+    oculto: bool = Query(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Esconde o muestra este escenario EN LA LISTA DE ESCENARIOS.
+
+    ⚠️ No borra, no bloquea y no lo saca de ningún otro lado: sigue en los
+    selectores de P&L, Comparar y Cierre de Mes, y sigue calculando igual.
+    Owner, 2026-12-28, lo quiso así para que un escenario no pueda volverse
+    inencontrable sin que nadie sepa por qué.
+
+    La preferencia es de la propiedad: lo que uno esconde lo ven escondido
+    todos. Quién puede hacerlo ya lo decide `_guard` —un `viewer` recibe 403
+    acá sin que este endpoint tenga que acordarse—.
+    """
+    scenario = await db.get(Scenario, scenario_id)
+    if not scenario:
+        raise ErrorApi(404, "escenario.no_encontrado")
+    scenario.oculto = bool(oculto)
+    await db.commit()
+    return {"id": scenario_id, "oculto": scenario.oculto}
+
+
 @router.patch("/scenarios/{scenario_id}/mark-current/")
 async def mark_current_forecast(scenario_id: str, db: AsyncSession = Depends(get_db)):
     """Marca este FORECAST como 'Current' (el vivo: target de uploads + auto-avance del
@@ -1461,6 +1486,10 @@ def _scenario_summary(s: Scenario) -> dict:
         "is_locked": s.is_locked,
         "actuals_through": s.actuals_through,
         "is_current_forecast": getattr(s, "is_current_forecast", False),
+        # `bool(... or False)`: el default de la columna lo pone la BD al
+        # guardar, así que un escenario recién creado en memoria tiene `None`.
+        # Sin esto viajaría `null` y la pantalla lo leería como «no sé».
+        "oculto": bool(getattr(s, "oculto", False) or False),
         "source_mode": getattr(s, "source_mode", "imported"),
         "created_by": s.created_by,
         "created_at": s.created_at.isoformat() if s.created_at else None,
