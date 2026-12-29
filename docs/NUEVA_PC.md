@@ -210,7 +210,7 @@ la carpeta local, no con un push. Empujar a GitHub pone el código a salvo, pero
 | Servicio | Desde dónde se sube |
 |---|---|
 | `FinPlan_Amarena-Backend` | **la raíz del repo** |
-| `FinPlan-Amarena-Frontend` | `frontend/` |
+| `FinPlan-Amarena-Frontend` | **la raíz del repo** |
 | `FinPlan_Oxygen Backend` | `backend/` |
 | `FinPlan_Oxygen` (front) | **la raíz del repo** |
 | `FinPlan_Gardens_Backend` | **la raíz del repo** |
@@ -223,6 +223,15 @@ la carpeta local, no con un push. Empujar a GitHub pone el código a salvo, pero
 > tiene `rootDirectory: /backend` configurado, así que subiendo desde `backend/`
 > Railway busca `backend/backend` y el build muere con `Failed to read app
 > source directory`.
+>
+> **Y el 2026-12-28 otra vez, con el FRONT de Amarena:** también va desde la
+> raíz. Subiéndolo desde `frontend/`, el build muere con `directory …/frontend
+> does not exist`.
+>
+> La lección de fondo: esta columna NO es el `rootDirectory` del servicio. El
+> `rootDirectory` dice qué carpeta del repo compila Railway; esta columna dice
+> desde dónde correr `railway up`. Cuando el servicio tiene `rootDirectory`
+> configurado, se sube **desde la raíz** — si no, Railway lo busca dos veces.
 >
 > **Y el error es difícil de ver**: `railway logs --build` SIN un id de
 > despliegue devuelve los del último build **exitoso**, no los del que acaba de
