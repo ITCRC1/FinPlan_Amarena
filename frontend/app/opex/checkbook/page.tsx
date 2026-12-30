@@ -1,6 +1,7 @@
 "use client";
 import { usePlanningScenario, usePlanningScenarioConUrl, sharedScenarioOr } from "@/lib/planningScenario";
 import { manejarPegado, numeroDeExcel, repartirPegado, celdasPegadas } from "@/lib/pegarGrilla";
+import { calcular } from "@/lib/calcular";
 import { moverFoco, rumboDeTecla, tecleaUnNumero, ATTR_FILA, ATTR_COL }
   from "@/lib/navegarGrilla";
 import { elegir } from "@/lib/escenarioPreferido";
@@ -51,14 +52,42 @@ function fmtUsdTxt(v: string | number) {
 }
 
 /**
+ * ¿Lo tecleado es una cuenta («170*12») y no un número?
+ *
+ * No alcanza con el `esCuenta` de `lib/calcular.ts`: ése cuenta el paréntesis
+ * como operador, y acá un paréntesis solo —`(1.054,50)`— es el negativo
+ * contable de un Excel, no una multiplicación. Tiene que haber un operador de
+ * verdad; el paréntesis entra cuando viene acompañado, como en `(100+70)*12`.
+ *
+ * El guion cuenta solo detrás de un dígito: `-500` es un monto negativo,
+ * `1000-170` es una resta.
+ */
+function esCuentaTecleada(s: string): boolean {
+  return /[*/+]/.test(s) || /\d\s*-/.test(s);
+}
+
+/**
  * Un número tecleado a mano, con el criterio de `numeroDeExcel` — pero `NaN`
  * si no es un número. `numeroDeExcel` devuelve 0 ante cualquier cosa que no
  * entienda, y para un pegado está bien; para lo que se teclea en una celda o
  * en la ventana de la línea, «abc» guardaría un cero sin avisar.
+ *
+ * Y desde hoy acepta una cuenta escrita a mano (owner, 2026-12-30: poder
+ * escribir «170*12» en vez de sacar la cuenta aparte y pegar 2040). El parser
+ * vive en `lib/calcular.ts`.
+ *
+ * ⚠️ **Es un desvío y no un reemplazo, y tiene que seguir siéndolo.**
+ * `calcular` lee la coma como separador de miles: un `2,1` copiado de un Excel
+ * en español le daría 21. Por eso entra solo cuando hay una operación —ahí no
+ * hay un número que malinterpretar— y todo lo demás sigue por `numeroDeExcel`,
+ * que sí resuelve la coma decimal, el punto de miles, el signo de moneda y el
+ * negativo entre paréntesis.
  */
 function numeroTecleado(s: string): number {
   const t = s.trim();
-  if (!/\d/.test(t) || !/^[\s$₡€£()+\-.,%0-9]*$/.test(t)) return NaN;
+  if (!/\d/.test(t)) return NaN;
+  if (esCuentaTecleada(t)) return calcular(t);
+  if (!/^[\s$₡€£()+\-.,%0-9]*$/.test(t)) return NaN;
   return numeroDeExcel(t);
 }
 
@@ -356,6 +385,11 @@ function EditarLineaModal({ acct, line, meses, cerrado, busy, onClose, onSave }:
             disabled={!nAbiertos}
             placeholder={`${simbolo}0.00`} style={{ ...inp, width: 180, textAlign: "right" }}
             onKeyDown={e => { if (e.key === "Enter") repartir(); }} />
+          {esCuentaTecleada(total) && Number.isFinite(num(total)) && (
+            <span className="mono" style={{ alignSelf: "center", fontSize: 12.5, color: "var(--text-secondary)" }}>
+              = {simbolo}{num(total).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          )}
           <button onClick={repartir} disabled={!totalOk || !nAbiertos} style={{
             padding: "6px 14px", fontSize: 12.5, borderRadius: 5,
             cursor: totalOk && nAbiertos ? "pointer" : "not-allowed",
@@ -377,6 +411,11 @@ function EditarLineaModal({ acct, line, meses, cerrado, busy, onClose, onSave }:
                 style={{ ...inp, textAlign: "right", fontSize: 12.5,
                   ...(abiertos[i] ? {} : CELDA_CERRADA),
                   borderColor: malos[i] ? "var(--negative)" : "var(--border-medium)" }} />
+              {abiertos[i] && esCuentaTecleada(vals[i]) && Number.isFinite(nums[i]) && (
+                <div className="mono" style={{ fontSize: 10, color: "var(--text-secondary)", textAlign: "right", marginTop: 2 }}>
+                  = {nums[i].toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </div>
+              )}
             </div>
           ))}
         </div>
